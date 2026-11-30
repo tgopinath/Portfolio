@@ -200,9 +200,6 @@ footer{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;font-s
 .pgroup+.pgroup{margin-top:56px}
 .pgroup-h{margin:0 0 18px;font-size:clamp(20px,2vw,24px);font-weight:600;letter-spacing:-.01em;color:var(--text)}
 #side-projects{container:sp/inline-size}
-/* A lone last tile in the 3-column (or 2-column) range becomes one wide tile instead of leaving empty slots. */
-@container sp (min-width:936px) and (max-width:1253.98px){#side-projects .ptile:last-child:nth-child(3n+1){grid-column:1/-1;flex-direction:row}#side-projects .ptile:last-child:nth-child(3n+1) .pt-img{flex:0 0 calc((100% - 36px)/3*2 + 18px)}#side-projects .ptile:last-child:nth-child(3n+1) .pt-body{justify-content:center;padding:24px 28px}#side-projects .ptile:last-child:nth-child(3n+1) .pt-body p{-webkit-line-clamp:4}}
-@container sp (min-width:618px) and (max-width:935.98px){#side-projects .ptile:last-child:nth-child(2n+1){grid-column:1/-1;flex-direction:row}#side-projects .ptile:last-child:nth-child(2n+1) .pt-img{flex:0 0 calc((100% - 18px)/2)}#side-projects .ptile:last-child:nth-child(2n+1) .pt-body{justify-content:center;padding:24px 28px}#side-projects .ptile:last-child:nth-child(2n+1) .pt-body p{-webkit-line-clamp:4}}
 .ptile{display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--line);border-radius:16px;overflow:hidden;color:var(--text);transition:border-color .2s,transform .2s,background .2s}
 .ptile:hover{border-color:#3a4a66;background:var(--raised);transform:translateY(-2px)}
 .ptile[hidden]{display:none}
