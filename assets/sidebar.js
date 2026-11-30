@@ -13,7 +13,7 @@ window.buildSidebar = function ({ doc = document, current = null, onHome = false
   brand.append(av, nm); side.appendChild(brand);
 
   const nav = el('nav', 'lhs-nav'); nav.setAttribute('aria-label', 'Sections');
-  [['home', 'Home'], ['work', 'Product work'], ['side-projects', 'Side projects'], ['kudos', 'Kind words'], ['contact', 'Contact']].forEach(([id, label]) => {
+  [['home', 'Home'], ['work', 'Product work'], ['side-projects', 'Side projects'], ['android', 'Android apps'], ['kudos', 'Kind words'], ['contact', 'Contact']].forEach(([id, label]) => {
     if (!doc.getElementById(id)) return;
     const a = el('a', null, label); a.href = home + '#' + id; a.dataset.sec = id; nav.appendChild(a);
   });
