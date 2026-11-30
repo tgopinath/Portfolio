@@ -21,3 +21,10 @@
 .aa-dl span{display:flex;align-items:baseline;gap:8px;line-height:1.2}
 .aa-dl b{font-size:14px;font-weight:600}.aa-dl small{font-size:12px;opacity:.8}
 @media(max-width:430px){.aa-app{grid-template-columns:48px 1fr;column-gap:12px;padding:14px}.aa-app > img{width:48px;height:48px;border-radius:12px}}
+
+/* Download button appears on hover (and keyboard focus) on devices that can hover; always visible on touch screens */
+@media (hover:hover) and (pointer:fine){
+  .aa-app .aa-dl{opacity:0;transform:translateY(4px);transition:opacity .18s ease,transform .18s ease}
+  .aa-app:hover .aa-dl,.aa-app:focus-within .aa-dl{opacity:1;transform:none}
+}
+@media (prefers-reduced-motion:reduce){.aa-app .aa-dl{transition:none;transform:none}}
