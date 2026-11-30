@@ -45,8 +45,16 @@ section.band{padding:72px 0 0}
 .stats b{display:block;color:#F2F3F7;font-size:24px;font-weight:900;line-height:1.1}
 .stage{position:relative;padding:6% 4% 12%}
 .monitor{position:relative;z-index:2;border-radius:14px;padding:10px;background:#1A1C24;box-shadow:0 0 0 1px rgba(255,255,255,.08),0 40px 80px -30px rgba(0,0,0,.8)}
-.monitor img{border-radius:6px}
-.monitor .live{position:absolute;left:10px;right:10px;top:10px;bottom:10px;display:grid;place-items:center;pointer-events:none}
+.screen{position:relative;border-radius:6px;overflow:hidden;aspect-ratio:16/10;background:#07080C}
+.screen img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .9s ease}
+.screen img.on{opacity:1}
+@media (prefers-reduced-motion:reduce){.screen img{transition:none}}
+.reel{position:absolute;z-index:3;left:50%;bottom:22px;transform:translateX(-50%);display:flex;align-items:center;gap:12px;padding:7px 12px 7px 14px;border-radius:99px;background:rgba(8,9,14,.62);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);box-shadow:0 0 0 1px rgba(255,255,255,.1);color:#E6E8F2;font-size:13px;font-weight:700;white-space:nowrap}
+.reel-name{min-width:8.6em}
+.monitor{position:relative}
+.dots{display:flex;gap:6px}
+.dots button{width:8px;height:8px;padding:0;border:0;border-radius:99px;background:rgba(255,255,255,.28);cursor:pointer;transition:width .3s,background .3s}
+.dots button[aria-current="true"]{width:22px;background:#F2F3F7}
 .foot-stand{width:22%;height:16px;margin:0 auto;background:linear-gradient(#22242E,#15161C);border-radius:0 0 8px 8px}
 .float{position:absolute;z-index:1;width:46%;border-radius:10px;overflow:hidden;box-shadow:0 24px 50px -20px rgba(0,0,0,.75),0 0 0 1px rgba(255,255,255,.06)}
 .float.a{left:-4%;bottom:0;transform:rotate(-5deg)}
@@ -121,11 +129,25 @@ figcaption b{color:var(--ink)}
         <div><b>0</b>accounts or tracking</div>
       </div>
     </div>
-    <div class="stage" aria-hidden="true">
-      <div class="monitor"><img src="shots/face-flip.jpg" alt="" width="960" height="600"></div>
+    <div class="stage">
+      <div class="monitor"><div class="screen" id="reel" aria-hidden="true">
+        <img src="shots/face-flip.jpg" alt="" width="960" height="600" decoding="async" data-name="Classic Flip" class="on">
+        <img src="shots/face-minimal.jpg" alt="" width="960" height="600" decoding="async" data-name="Minimal Digital">
+        <img src="shots/face-modern.jpg" alt="" width="960" height="600" decoding="async" data-name="Modern Digital">
+        <img src="shots/face-analog.jpg" alt="" width="960" height="600" decoding="async" data-name="Analog">
+        <img src="shots/face-world.jpg" alt="" width="960" height="600" decoding="async" data-name="World Clock">
+        <img src="shots/face-word.jpg" alt="" width="960" height="600" decoding="async" data-name="Word Clock">
+        <img src="shots/face-matrix.jpg" alt="" width="960" height="600" decoding="async" data-name="Matrix">
+        <img src="shots/face-led.jpg" alt="" width="960" height="600" decoding="async" data-name="Retro LED">
+        <img src="shots/face-calendar.jpg" alt="" width="960" height="600" decoding="async" data-name="Calendar">
+        <img src="shots/face-zen.jpg" alt="" width="960" height="600" decoding="async" data-name="Zen">
+        <img src="shots/face-timer.jpg" alt="" width="960" height="600" decoding="async" data-name="With a timer">
+      </div>
+        <div class="reel"><span class="reel-name" id="reel-name" aria-live="off">Classic Flip</span><div class="dots" id="reel-dots" role="group" aria-label="Clock styles"></div></div>
+      </div>
       <div class="foot-stand"></div>
-      <div class="float a"><img src="shots/face-word.jpg" alt="" width="960" height="600"></div>
-      <div class="float b"><img src="shots/face-led.jpg" alt="" width="960" height="600"></div>
+      <div class="float a" aria-hidden="true"><img src="shots/face-word.jpg" alt="" width="960" height="600"></div>
+      <div class="float b" aria-hidden="true"><img src="shots/face-led.jpg" alt="" width="960" height="600"></div>
     </div>
   </div>
 </header>
@@ -256,6 +278,43 @@ figcaption b{color:var(--ink)}
   if (!os) return;
   var card = document.querySelector('.plat[data-os="' + os + '"]');
   if (card) card.classList.add('mine');
+})();
+</script>
+<script>
+// Hero: show a different clock style every 5 seconds. Pauses on hover or focus and in a
+// background tab; with Reduce motion it doesn't advance by itself (the dots still work).
+(function () {
+  var imgs = [].slice.call(document.querySelectorAll('#reel img'));
+  var name = document.getElementById('reel-name');
+  var dots = document.getElementById('reel-dots');
+  var stage = document.querySelector('.stage');
+  if (!imgs.length) return;
+  var i = 0, timer = null;
+  var still = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  imgs.forEach(function (img, n) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.setAttribute('aria-label', img.dataset.name);
+    b.addEventListener('click', function () { show(n); restart(); });
+    dots.appendChild(b);
+  });
+  function show(n) {
+    imgs[i].classList.remove('on');
+    dots.children[i].removeAttribute('aria-current');
+    i = (n + imgs.length) % imgs.length;
+    imgs[i].classList.add('on');
+    dots.children[i].setAttribute('aria-current', 'true');
+    name.textContent = imgs[i].dataset.name;
+  }
+  function stop() { clearInterval(timer); timer = null; }
+  function restart() { stop(); if (!still && !document.hidden) timer = setInterval(function () { show(i + 1); }, 5000); }
+  show(0);
+  restart();
+  stage.addEventListener('mouseenter', stop);
+  stage.addEventListener('mouseleave', restart);
+  stage.addEventListener('focusin', stop);
+  stage.addEventListener('focusout', restart);
+  document.addEventListener('visibilitychange', function () { document.hidden ? stop() : restart(); });
 })();
 </script>
 </body>
