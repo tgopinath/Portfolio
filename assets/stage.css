@@ -143,3 +143,10 @@
 .ptile.st-tint{background:color-mix(in oklab,var(--base) 7%,#fff);border-color:color-mix(in oklab,var(--base) 34%,#fff)}
 .ptile.st-tint:hover{background:color-mix(in oklab,var(--base) 10%,#fff);border-color:color-mix(in oklab,var(--base) 60%,#fff)}
 .pp-art.stage{border-color:color-mix(in oklab,var(--b) 40%,#fff)}
+
+/* Platform pills appear on hover or keyboard focus (devices that can hover); touch screens keep them visible */
+@media (hover:hover) and (pointer:fine){
+  .st-head{opacity:0;transform:translateY(-4px);transition:opacity .2s ease,transform .2s ease}
+  .ptile:hover .st-head,.ptile:focus-visible .st-head,.ptile:focus-within .st-head,.pp-art:hover .st-head{opacity:1;transform:none}
+}
+@media (prefers-reduced-motion:reduce){.st-head{transition:none;transform:none}}
