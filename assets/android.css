@@ -88,9 +88,5 @@
   .aa-act{padding-top:12px}
 }
 
-/* Get shows on hover / keyboard focus where the device can hover; always visible on touch screens */
-@media (hover:hover) and (pointer:fine){
-  .aa-app .aa-dl{opacity:0;transition:opacity .16s ease,background .15s}
-  .aa-app:hover .aa-dl,.aa-app:focus-within .aa-dl{opacity:1}
-}
-@media (prefers-reduced-motion:reduce){.aa-app .aa-dl,.aa-icon{transition:none}.aa-app:has(.aa-open):hover .aa-icon{transform:none}.aa-featured{scroll-behavior:auto}}
+/* Get is always visible (Gopinath, 2026-11-30) */
+@media (prefers-reduced-motion:reduce){.aa-icon{transition:none}.aa-app:has(.aa-open):hover .aa-icon{transform:none}.aa-featured{scroll-behavior:auto}}
