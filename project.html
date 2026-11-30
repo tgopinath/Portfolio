@@ -51,6 +51,9 @@
     '.pp-backbtn{flex:none;width:48px;height:48px;border-radius:50%;display:grid;place-items:center;border:1px solid var(--line,#e2e6ef);background:var(--surface,#fff);color:var(--text,#141a26)}'+
     '.pp-backbtn:hover{border-color:#c9cfdb;background:var(--raised,#fff)}.pp-backbtn svg{width:22px;height:22px}'+
     '.pp-backbtn:focus-visible,.pp-act:focus-visible{outline:2px solid var(--accent,#d92f45);outline-offset:2px}'+
+    /* the back button never pushes the title in: it hangs in the left margin when there is room, else sits above the title */
+    '.pp-titlewrap{flex-direction:column;align-items:flex-start;gap:12px}'+
+    '@media(min-width:1368px){.pp-titlewrap{position:relative;flex-direction:row;align-items:center}.pp-backbtn{position:absolute;right:calc(100% + 16px);top:50%;transform:translateY(-50%)}}'+
     '.pp-acts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-left:auto}'+
     '.pp-act{display:inline-flex;align-items:center;gap:8px;height:38px;padding:0 14px;border-radius:999px;border:1px solid var(--line,#e2e6ef);background:transparent;color:var(--text,#141a26);font-size:14px;font-weight:600;white-space:nowrap}'+
     '.pp-act:hover{border-color:#c9cfdb;background:var(--surface,#fff)}'+
