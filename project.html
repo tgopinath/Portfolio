@@ -78,7 +78,7 @@
     const full=((a.querySelector('b')||{}).textContent||'').trim(), sub=((a.querySelector('small')||{}).textContent||'').trim();
     const isLive=a.classList.contains('live-dl')&&!a.classList.contains('src-dl'), isSrc=a.classList.contains('src-dl');
     const os=(full.match(/Download for (\w+)/)||[])[1];
-    const label=isLive?'Live app ↗':isSrc?'Source ↗':os?os+' app':full;
+    const label=isLive?'Live app ↗':isSrc?'Source ↗':os?(full.replace(/^Download for \w+(\s*·\s*)?/,'')||os+' app'):full;
     const b=a.cloneNode(false); b.className='pp-act'+(a.classList.contains('apk-dl')?' fill':'');
     const svg=a.querySelector('svg'); if(svg) b.appendChild(svg.cloneNode(true));
     b.appendChild(document.createTextNode(label));
