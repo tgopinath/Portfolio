@@ -87,6 +87,13 @@ figcaption b{color:var(--ink)}
 /* ---------- download ---------- */
 .get-band{margin-top:72px;padding:64px 0;background:var(--soft);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
 .platforms{display:grid;gap:18px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.phones{display:grid;gap:28px}
+.phone-row{display:flex;gap:18px;overflow-x:auto;padding:4px 2px 14px;scroll-snap-type:x mandatory}
+.phone-row figure{flex:0 0 auto;width:min(210px,44vw);scroll-snap-align:start}
+.phone{border-radius:22px;overflow:hidden;box-shadow:0 0 0 1px rgba(0,0,0,.08),0 22px 44px -26px rgba(20,30,90,.55)}
+.phone-head{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.phone-head h3{margin:0;font-size:19px}
+.phone-head p{margin:0;color:var(--muted);font-size:14.5px}
 @media (max-width:760px){.platforms{grid-template-columns:1fr}}
 .plat{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:22px;display:flex;flex-direction:column}
 .plat.mine{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 22%,transparent)}
@@ -117,7 +124,7 @@ figcaption b{color:var(--ink)}
     <div>
       <div class="brand"><img src="shots/icon-256.png" alt="" width="256" height="256">Clock Screen Saver</div>
       <h1>Your screen, <span>turned into a clock.</span></h1>
-      <p class="lead">Eleven full-screen clock screensavers for Mac and Windows, each with its own look. Flip cards, a word clock, full-screen blocks, a world clock, a minimal calendar and a countdown timer. Offline, no account.</p>
+      <p class="lead">Eleven full-screen clock screensavers for Mac and Windows, a live wallpaper for Android, and a night clock with widgets for iPhone, each style with its own look. Flip cards, a word clock, full-screen blocks, a world clock, a minimal calendar and a countdown timer. Offline, no account.</p>
       <div class="cta">
         <a class="btn primary" href="#download">Download free</a>
         <a class="btn ghost" href="#styles">See the eleven styles</a>
@@ -125,7 +132,7 @@ figcaption b{color:var(--ink)}
       <div class="stats">
         <div><b>11</b>clock styles</div>
         <div><b>16</b>themes</div>
-        <div><b>2</b>platforms</div>
+        <div><b>4</b>platforms</div>
         <div><b>0</b>accounts or tracking</div>
       </div>
     </div>
@@ -158,6 +165,7 @@ figcaption b{color:var(--ink)}
     <a href="#features">Features</a>
     <a href="#styles">Clock styles</a>
     <a href="#dashboard">The app</a>
+    <a href="#phones">Phones</a>
     <a href="#testing">Testing</a>
     <a class="get" href="#download">Download</a>
   </div>
@@ -222,11 +230,40 @@ figcaption b{color:var(--ink)}
     </div>
   </section>
 
+  <section class="band" id="phones">
+    <div class="wrap">
+      <span class="k">Phones</span>
+      <h2>On your phone, too</h2>
+      <p class="sub">On Android it’s a real live wallpaper. iPhone doesn’t let apps set moving wallpapers, so there it’s a full-screen night clock with widgets for the Lock Screen and StandBy.</p>
+      <div class="phones">
+        <div>
+          <div class="phone-head"><h3>Android live wallpaper</h3><p>All eleven styles, drawn natively, on the Home and Lock Screen.</p></div>
+          <div class="phone-row">
+            <figure><div class="phone"><img src="shots/android-flip.jpg" alt="Android home screen with the Classic Flip clock as the live wallpaper, app icons below" width="540" height="1200" loading="lazy"></div><figcaption><b>Classic Flip</b> behind your apps.</figcaption></figure>
+            <figure><div class="phone"><img src="shots/android-blocks.jpg" alt="Android home screen with the Blocks wallpaper: big hours and lime minutes filling the screen" width="540" height="1200" loading="lazy"></div><figcaption><b>Blocks</b>, full screen.</figcaption></figure>
+            <figure><div class="phone"><img src="shots/android-calendar.jpg" alt="Android home screen with the Calendar wallpaper: the time above this month, today marked" width="540" height="1200" loading="lazy"></div><figcaption><b>Calendar</b>: the month at a glance.</figcaption></figure>
+            <figure><div class="phone"><img src="shots/android-word.jpg" alt="Android home screen with the Word Clock wallpaper on warm beige, launcher text in dark" width="540" height="1200" loading="lazy"></div><figcaption><b>Word Clock</b>. Light themes switch the launcher to dark text.</figcaption></figure>
+            <figure><div class="phone"><img src="shots/android-settings.jpg" alt="The Android settings app: a live preview, Set as live wallpaper, and the clock style picker" width="540" height="1200" loading="lazy"></div><figcaption><b>Settings</b>: style, theme, options and timer.</figcaption></figure>
+          </div>
+        </div>
+        <div>
+          <div class="phone-head"><h3>iPhone</h3><p>The same clock engine as the Mac, plus widgets.</p></div>
+          <div class="phone-row">
+            <figure><div class="phone"><img src="shots/iphone-app.jpg" alt="The iPhone app: a live clock preview, Open full-screen clock, and the style picker" width="540" height="1174" loading="lazy"></div><figcaption><b>The app</b>, with a live preview.</figcaption></figure>
+            <figure><div class="phone"><img src="shots/iphone-blocks.jpg" alt="iPhone full-screen Blocks clock, clear of the Dynamic Island" width="540" height="1174" loading="lazy"></div><figcaption><b>Full-screen clock</b>: keeps the screen on.</figcaption></figure>
+            <figure><div class="phone"><img src="shots/iphone-led.jpg" alt="iPhone full-screen Retro LED clock in orange on espresso" width="540" height="1174" loading="lazy"></div><figcaption><b>Retro LED</b>, or any of the eleven.</figcaption></figure>
+            <figure><div class="phone"><img src="shots/iphone-widgets.jpg" alt="iPhone widgets: small and medium Blocks, a live Timer, Classic Flip and Minimal" width="540" height="1174" loading="lazy"></div><figcaption><b>Widgets</b> for Home, Lock Screen and StandBy.</figcaption></figure>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <section class="get-band" id="download">
     <div class="wrap">
       <span class="k">Download</span>
       <h2>Get Clock Screen Saver</h2>
-      <p class="sub">Free, version 1.3. Pick your computer below; the one you’re on is highlighted.</p>
+      <p class="sub">Free, version 1.3. Pick your device below; the one you’re on is highlighted.</p>
       <div class="platforms">
         <div class="plat" data-os="mac">
           <div class="plat-head"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M16.4 12.6c0-2.5 2-3.6 2.1-3.7-1.2-1.7-3-1.9-3.6-2-1.5-.2-3 .9-3.8.9-.8 0-2-.9-3.3-.9-1.7 0-3.3 1-4.2 2.5-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.2 2.6 1.3-.1 1.8-.8 3.3-.8 1.5 0 2 .8 3.3.8 1.4 0 2.3-1.3 3.1-2.5 1-1.4 1.4-2.8 1.4-2.9-.1 0-2.8-1-2.8-4.2zM14 5.1c.7-.9 1.2-2 1-3.2-1 0-2.3.7-3 1.6-.7.8-1.2 2-1.1 3.1 1.2.1 2.3-.6 3.1-1.5z"/></svg><h3>Mac</h3><span class="yours">Your system</span></div>
@@ -250,6 +287,26 @@ figcaption b{color:var(--ink)}
           </ol>
           <p class="more">Tested on Windows. On a Windows on ARM PC? Get the ARM installer (not yet tried) from the <a href="https://github.com/tgopinath/ClockScreenSaver/releases/latest">release page</a>.</p>
         </div>
+        <div class="plat" data-os="android">
+          <div class="plat-head"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17.6 9.48l1.84-3.18a.38.38 0 0 0-.66-.38l-1.86 3.22A11.4 11.4 0 0 0 12 8.1c-1.78 0-3.45.4-4.92 1.04L5.22 5.92a.38.38 0 0 0-.66.38L6.4 9.48A10.8 10.8 0 0 0 1 18h22a10.8 10.8 0 0 0-5.4-8.52zM7 15.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5zm10 0a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5z"/></svg><h3>Android</h3><span class="yours">Your system</span></div>
+          <p class="req">Android 8 or later · live wallpaper</p>
+          <a class="dl main" href="https://github.com/tgopinath/ClockScreenSaver/releases/latest/download/Clock-Screen-Saver-Android-1.3.0.apk">Download APK<small>85 KB · not on Google Play</small></a>
+          <ol class="steps">
+            <li>Open the APK on your phone; allow installing from your browser or Files app if asked.</li>
+            <li>Open Clock Screen Saver and tap Set as live wallpaper.</li>
+          </ol>
+          <p class="more">Tested on the Android emulator (Android 16), not yet on a real phone.</p>
+        </div>
+        <div class="plat" data-os="ios">
+          <div class="plat-head"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M16.4 12.6c0-2.5 2-3.6 2.1-3.7-1.2-1.7-3-1.9-3.6-2-1.5-.2-3 .9-3.8.9-.8 0-2-.9-3.3-.9-1.7 0-3.3 1-4.2 2.5-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.2 2.6 1.3-.1 1.8-.8 3.3-.8 1.5 0 2 .8 3.3.8 1.4 0 2.3-1.3 3.1-2.5 1-1.4 1.4-2.8 1.4-2.9-.1 0-2.8-1-2.8-4.2zM14 5.1c.7-.9 1.2-2 1-3.2-1 0-2.3.7-3 1.6-.7.8-1.2 2-1.1 3.1 1.2.1 2.3-.6 3.1-1.5z"/></svg><h3>iPhone</h3><span class="yours">Your system</span></div>
+          <p class="req">iOS 17 or later · app, widgets and StandBy</p>
+          <a class="dl" href="https://github.com/tgopinath/ClockScreenSaver/tree/main/ios" target="_blank" rel="noopener">Get the source ↗<small>Build it in Xcode with your Apple ID</small></a>
+          <ol class="steps">
+            <li>iPhone apps install only from the App Store or Xcode, so there’s no download.</li>
+            <li>Open ios/ClockScreenSaver.xcodeproj, pick your team, and run it on your iPhone.</li>
+          </ol>
+          <p class="more">Tested in the iPhone simulator (iOS 26), not yet on a device.</p>
+        </div>
       </div>
     </div>
   </section>
@@ -262,6 +319,8 @@ figcaption b{color:var(--ink)}
           <li>macOS (Apple silicon, two displays): 88 unit tests (clock accuracy, time zones and daylight saving, every minute of the word clock, theme contrast, idle and exit logic, timer maths) and 14 end-to-end tests that drive the real app headlessly.</li>
           <li>The macOS screen saver plug-in was loaded and rendered off-screen; running it inside System Settings and on Intel Macs hasn’t been checked.</li>
           <li id="win-status">Windows (x64, on a Windows Server 2025 machine on every change): the same unit and app tests, plus the real installer, the installed app, the full-screen preview, a timer, registering ClockScreenSaver.scr and starting it as Windows does (/s, /c, /p), the portable build and the uninstaller. The ARM installer and multi-monitor setups on a physical PC are not yet tried.</li>
+          <li>Android (emulator, Android 16): set through Android’s own live-wallpaper picker on the Home and Lock Screen; every style checked as the real wallpaper, with no crashes; unit tests and the APK build run on every change.</li>
+          <li>iPhone (simulator, iOS 26): the app, the full-screen clock in all eleven styles, and the widget faces; CI builds the app and widgets on every change. Widgets on a real iPhone’s Lock Screen and in StandBy aren’t tried yet.</li>
           <li>The app’s own idle mode doesn’t lock the computer; use the system screen saver for that.</li>
         </ul>
       </div>
@@ -276,7 +335,7 @@ figcaption b{color:var(--ink)}
 <script>
 (function () {
   var ua = navigator.userAgent || '';
-  var os = /Windows/i.test(ua) ? 'win' : /Mac OS X|Macintosh/i.test(ua) && !/iPhone|iPad/i.test(ua) ? 'mac' : null;
+  var os = /Android/i.test(ua) ? 'android' : /iPhone|iPad|iPod/i.test(ua) ? 'ios' : /Windows/i.test(ua) ? 'win' : /Mac OS X|Macintosh/i.test(ua) ? 'mac' : null;
   if (!os) return;
   var card = document.querySelector('.plat[data-os="' + os + '"]');
   if (card) card.classList.add('mine');
