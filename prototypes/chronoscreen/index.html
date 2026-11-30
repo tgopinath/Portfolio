@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ChronoScreen</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lato:wght@400;700;900&display=swap">
+<style>
+:root{--bg:#F4F5F8;--card:#fff;--ink:#16181F;--muted:#4A4E5C;--line:#E1E3EA;--accent:#3557D6;--btn:#16181F;--btnInk:#fff}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#111217;--card:#1A1C23;--ink:#ECEDF2;--muted:#B3B6C4;--line:#2A2C36;--accent:#9DB2FF;--btn:#ECEDF2;--btnInk:#111217}}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(60% 40% at 85% 0%,#D9E0FA,transparent 70%),var(--bg);color:var(--ink);font:16px/1.55 Lato,system-ui,sans-serif;padding:32px 16px 48px}
+@media (prefers-color-scheme:dark){body{background:radial-gradient(60% 40% at 85% 0%,#1F2A55,transparent 70%),var(--bg)}}
+main{max-width:1120px;margin:0 auto;display:grid;grid-template-columns:minmax(0,1fr);gap:44px}
+.k{font-size:12px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--accent)}
+h1{margin:6px 0 10px;font:900 clamp(28px,4vw,40px)/1.1 Lato,sans-serif;letter-spacing:-.02em}
+h2{margin:0 0 6px;font:900 22px/1.2 Lato,sans-serif}
+.sub{margin:0 0 18px;color:var(--muted)}
+.intro{display:grid;gap:24px;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);align-items:start}
+@media (max-width:820px){.intro{grid-template-columns:1fr}}
+.intro p{margin:0;color:var(--muted)}
+.head{display:flex;gap:16px;align-items:center}
+.head img{width:72px;height:72px;flex:none}
+ul{margin:0;padding-left:18px;color:var(--muted);display:grid;gap:6px}
+.dl{margin-top:20px;border:1px solid var(--line);background:var(--card);border-radius:14px;padding:16px;max-width:440px}
+.dl a{display:flex;flex-direction:column;padding:10px 14px;border-radius:10px;text-decoration:none;color:var(--btnInk);background:var(--btn);font-weight:700;margin-bottom:8px}
+.dl a.alt{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.dl a small{font-weight:400;font-size:12.5px;opacity:.75}
+.dl a:focus-visible,.foot a:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.dl p{font-size:13.5px;margin:4px 0 0;color:var(--muted)}
+figure{margin:0}
+.win{border-radius:12px;overflow:hidden;border:1px solid var(--line);background:var(--card);box-shadow:0 24px 50px -30px rgba(20,30,90,.45)}
+img{display:block;width:100%;height:auto}
+figcaption{margin-top:8px;font-size:14px;color:var(--muted)}
+figcaption b{color:var(--ink)}
+.faces{display:grid;gap:22px 18px;grid-template-columns:repeat(auto-fill,minmax(240px,1fr))}
+.face{border-radius:10px;overflow:hidden;box-shadow:0 0 0 1px rgba(0,0,0,.08),0 20px 40px -26px rgba(20,30,90,.55)}
+.panels{display:flex;gap:22px;overflow-x:auto;padding:4px 2px 12px;scroll-snap-type:x mandatory}
+.panels figure{flex:0 0 min(520px,85%);scroll-snap-align:start}
+.honest{border:1px solid var(--line);background:var(--card);border-radius:14px;padding:18px 20px}
+.honest ul{margin-top:8px}
+.foot{font-size:13.5px;color:var(--muted);border-top:1px solid var(--line);padding-top:16px}
+.foot a{color:var(--ink)}
+</style>
+</head>
+<body>
+<main>
+  <section class="intro">
+    <div>
+      <span class="k">Desktop app · macOS (Windows build untested)</span>
+      <div class="head"><img src="shots/icon-256.png" alt="" width="256" height="256"><h1>ChronoScreen</h1></div>
+      <p>Full-screen clock screensavers for the desktop: ten clock styles, fifteen themes, a world clock and deep customisation. Each clock style keeps its own theme and colours, so Flip, Word, Matrix or Zen each has its own look. It runs entirely offline, with no account and no network.</p>
+      <div class="dl">
+        <a href="https://github.com/tgopinath/ChronoScreen/releases/latest/download/ChronoScreen-1.0.0-mac-arm64.dmg">Download for Mac, Apple silicon<small>DMG · 126 MB · macOS 13 or later</small></a>
+        <a class="alt" href="https://github.com/tgopinath/ChronoScreen/releases/latest/download/ChronoScreen-1.0.0-mac-x64.dmg">Download for Mac, Intel<small>DMG · 133 MB · untested on Intel Macs</small></a>
+        <p><b>Mac:</b> open the DMG and drag ChronoScreen to Applications. It isn’t signed with a Developer ID or notarised, so the first time, right-click the app and choose Open; on macOS 15 or later, try to open it once, then choose Open Anyway in System Settings › Privacy &amp; Security.</p>
+        <p><b>Windows:</b> the Windows version (.scr screensaver, installer and portable build) is in the source but hasn’t been built or tested yet, so there is no download.</p>
+      </div>
+    </div>
+    <ul>
+      <li>Ten clock styles: Classic Flip, Minimal Digital, Modern Digital, Analog, World Clock, Word Clock, Matrix, Retro LED, Calendar and Zen, all previewed live.</li>
+      <li>Fifteen themes, remembered per clock style, plus your own background, text, accent and gradient colours and background transparency.</li>
+      <li>12 or 24 hours, seconds, date, time zone, font, size, weight, letter spacing, nine positions, animation speed and Reduce motion.</li>
+      <li>World clock: add any city or time zone, search, drag to reorder, and compare zones with a time slider. Daylight saving comes from the system’s zone database.</li>
+      <li>Starts after 1 to 30 idle minutes; any key, click, scroll or real mouse movement closes it. All displays or chosen ones, with the rest blacked out or left alone.</li>
+      <li>Lives in the menu bar or system tray, with Start now, Pause for 30 minutes to 4 hours, and Open at login.</li>
+      <li>A native macOS screen saver plug-in (ChronoScreen.saver) for System Settings, so the system can ask for your password afterwards.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Ten clock styles</h2>
+    <p class="sub">Each face rendered full screen, in its default theme.</p>
+    <div class="faces">
+      <figure><div class="face"><img src="shots/face-flip.jpg" alt="Classic Flip: white split-flap digits for hours, minutes and seconds on near-black, with the date below" width="960" height="600" loading="lazy"></div><figcaption><b>Classic Flip.</b> Split-flap cards that fall into place.</figcaption></figure>
+      <figure><div class="face"><img src="shots/face-minimal.jpg" alt="Minimal Digital: thin dark numerals on white" width="960" height="600" loading="lazy"></div><figcaption><b>Minimal Digital.</b> Large, light hours, minutes and seconds.</figcaption></figure>
+      <figure><div class="face"><img src="shots/face-modern.jpg" alt="Modern Digital: bold white time over an orange-to-purple gradient, seconds in a small badge" width="960" height="600" loading="lazy"></div><figcaption><b>Modern Digital.</b> Bold type over a soft gradient.</figcaption></figure>
+      <figure><div class="face"><img src="shots/face-analog.jpg" alt="Analog: a light dial with black hands and a thin blue seconds hand" width="960" height="600" loading="lazy"></div><figcaption><b>Analog.</b> Sweeping hands on a minimal dial.</figcaption></figure>
+      <figure><div class="face"><img src="shots/face-world.jpg" alt="World Clock: local time above six city tiles for Chennai, London, New York, Tokyo, Singapore and Dubai on navy" width="960" height="600" loading="lazy"></div><figcaption><b>World Clock.</b> Your cities side by side.</figcaption></figure>
+      <figure><div class="face"><img src="shots/face-word.jpg" alt="Word Clock: a beige letter grid with the words IT IS QUARTER TO ONE lit, and dots for the extra minutes" width="960" height="600" loading="lazy"></div><figcaption><b>Word Clock.</b> The time spelled out in a letter grid.</figcaption></figure>
+      <figure><div class="face"><img src="shots/face-matrix.jpg" alt="Matrix: green monospaced time over falling characters, with a terminal-style date" width="960" height="600" loading="lazy"></div><figcaption><b>Matrix.</b> Terminal green over falling code.</figcaption></figure>
+      <figure><div class="face"><img src="shots/face-led.jpg" alt="Retro LED: orange seven-segment digits in a dark panel, with unlit segments faintly visible" width="960" height="600" loading="lazy"></div><figcaption><b>Retro LED.</b> Seven-segment digits with ghosted segments.</figcaption></figure>
+      <figure><div class="face"><img src="shots/face-calendar.jpg" alt="Calendar: time, weekday and date beside a month calendar with today highlighted, on deep purple" width="960" height="600" loading="lazy"></div><figcaption><b>Calendar.</b> Time beside the month.</figcaption></figure>
+      <figure><div class="face"><img src="shots/face-zen.jpg" alt="Zen: thin white time over a slowly shifting forest-green background" width="960" height="600" loading="lazy"></div><figcaption><b>Zen.</b> Quiet type over slow colour.</figcaption></figure>
+    </div>
+  </section>
+
+  <section>
+    <h2>The dashboard</h2>
+    <p class="sub">The settings app, captured from the real Electron build. Scroll sideways for more.</p>
+    <div class="panels">
+      <figure><div class="win"><img src="shots/app-home.jpg" alt="Home: a live preview of the current clock, the screensaver switch, idle timeout, displays and a quick theme grid" width="1440" height="900" loading="lazy"></div><figcaption><b>Home.</b> The current clock, idle timeout, displays and quick themes.</figcaption></figure>
+      <figure><div class="win"><img src="shots/app-styles.jpg" alt="Clock Styles: a grid of live previews of every clock style" width="1440" height="900" loading="lazy"></div><figcaption><b>Clock Styles.</b> Every style live.</figcaption></figure>
+      <figure><div class="win"><img src="shots/app-themes.jpg" alt="Themes: fifteen theme swatches for the selected clock style, with colour controls" width="1440" height="900" loading="lazy"></div><figcaption><b>Themes.</b> Picked per clock style.</figcaption></figure>
+      <figure><div class="win"><img src="shots/app-world.jpg" alt="World Clock: a list of cities with search, reorder and a time slider to compare zones" width="1440" height="900" loading="lazy"></div><figcaption><b>World Clock.</b> Search, reorder and compare.</figcaption></figure>
+      <figure><div class="win"><img src="shots/app-customize.jpg" alt="Customization: time format, font, size, colours, position and motion settings" width="1440" height="900" loading="lazy"></div><figcaption><b>Customization.</b> Type, colour, position and motion.</figcaption></figure>
+      <figure><div class="win"><img src="shots/app-screensaver.jpg" alt="Screensaver settings: idle timeout, exit sensitivity, displays, pause and the macOS screen saver install" width="1440" height="900" loading="lazy"></div><figcaption><b>Screensaver.</b> Idle, exit, displays and system install.</figcaption></figure>
+    </div>
+  </section>
+
+  <section class="honest">
+    <h2>Testing status</h2>
+    <ul>
+      <li>Tested on macOS with Apple silicon and two displays: 81 unit tests (clock accuracy, time zones and daylight saving, every minute of the word clock, theme contrast, idle and exit logic) and 11 end-to-end tests that drive the real app headlessly.</li>
+      <li>The macOS screen saver plug-in was loaded and rendered off-screen; running it inside System Settings and on Intel Macs hasn’t been checked.</li>
+      <li>Windows is implemented (.scr registration, tray, multi-monitor) but has not been run on Windows.</li>
+      <li>ChronoScreen’s own idle mode doesn’t lock the computer; use the system screen saver for that.</li>
+    </ul>
+  </section>
+
+  <p class="foot">Built with Electron, React, TypeScript and Vite, with a Swift ScreenSaver.framework plug-in that hosts the same clock engine in a WKWebView. Settings are stored locally on your computer. Source on <a href="https://github.com/tgopinath/ChronoScreen" target="_blank" rel="noopener">GitHub ↗</a>.</p>
+</main>
+</body>
+</html>
