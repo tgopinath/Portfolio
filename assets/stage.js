@@ -50,8 +50,7 @@
     else if(th) requestAnimationFrame(function(){ if(th.isConnected) tint(getComputedStyle(th).getPropertyValue('--base').trim()) });
     if(kind==='side'){
       var name=((card.querySelector('h3')||{}).textContent||'').trim();
-      var head=el('div','st-head'), badge=el('span','st-badge');
-      badge.textContent=name.charAt(0).toUpperCase(); badge.setAttribute('aria-hidden','true'); head.appendChild(badge);
+      var head=el('div','st-head'); /* no letter badge: just the platform pills, top right */
       var list=(plats||[]).filter(function(p){ return ICON[p] });
       if(list.length){
         var pills=el('span','st-plats'); pills.setAttribute('role','list'); pills.setAttribute('aria-label','Platforms'); pills.dataset.c=list.length;
