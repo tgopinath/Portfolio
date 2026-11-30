@@ -49,14 +49,16 @@ figcaption b{color:var(--ink)}
 <main>
   <section class="intro">
     <div>
-      <span class="k">Desktop app · macOS (Windows build untested)</span>
+      <span class="k">Desktop app · macOS and Windows (Windows untested)</span>
       <div class="head"><img src="shots/icon-256.png" alt="" width="256" height="256"><h1>ChronoScreen</h1></div>
       <p>Full-screen clock screensavers for the desktop: ten clock styles, fifteen themes, a world clock and deep customisation. Each clock style keeps its own theme and colours, so Flip, Word, Matrix or Zen each has its own look. It runs entirely offline, with no account and no network.</p>
       <div class="dl">
         <a href="https://github.com/tgopinath/ChronoScreen/releases/latest/download/ChronoScreen-1.0.0-mac-arm64.dmg">Download for Mac, Apple silicon<small>DMG · 126 MB · macOS 13 or later</small></a>
         <a class="alt" href="https://github.com/tgopinath/ChronoScreen/releases/latest/download/ChronoScreen-1.0.0-mac-x64.dmg">Download for Mac, Intel<small>DMG · 133 MB · untested on Intel Macs</small></a>
+        <a class="alt" href="https://github.com/tgopinath/ChronoScreen/releases/latest/download/ChronoScreen-Setup-1.0.0-x64.exe">Download for Windows<small>Installer · 125 MB · Windows 10/11, 64-bit · untested</small></a>
+        <a class="alt" href="https://github.com/tgopinath/ChronoScreen/releases/latest/download/ChronoScreen-Portable-1.0.0.exe">Windows portable<small>EXE · 113 MB · no install · untested</small></a>
         <p><b>Mac:</b> open the DMG and drag ChronoScreen to Applications. It isn’t signed with a Developer ID or notarised, so the first time, right-click the app and choose Open; on macOS 15 or later, try to open it once, then choose Open Anyway in System Settings › Privacy &amp; Security.</p>
-        <p><b>Windows:</b> the Windows version (.scr screensaver, installer and portable build) is in the source but hasn’t been built or tested yet, so there is no download.</p>
+        <p><b>Windows:</b> the installer and portable build were built on a Mac and haven’t been tested on Windows yet. They aren’t code-signed, so SmartScreen will say “Windows protected your PC”; choose More info, then Run anyway. A Windows on ARM installer is on the <a href="https://github.com/tgopinath/ChronoScreen/releases/latest">release page</a>.</p>
       </div>
     </div>
     <ul>
@@ -105,7 +107,7 @@ figcaption b{color:var(--ink)}
     <ul>
       <li>Tested on macOS with Apple silicon and two displays: 81 unit tests (clock accuracy, time zones and daylight saving, every minute of the word clock, theme contrast, idle and exit logic) and 11 end-to-end tests that drive the real app headlessly.</li>
       <li>The macOS screen saver plug-in was loaded and rendered off-screen; running it inside System Settings and on Intel Macs hasn’t been checked.</li>
-      <li>Windows is implemented (.scr registration, tray, multi-monitor) but has not been run on Windows.</li>
+      <li>Windows installers are built (cross-built on a Mac), but the .scr registration, tray and multi-monitor behaviour have not been run on Windows.</li>
       <li>ChronoScreen’s own idle mode doesn’t lock the computer; use the system screen saver for that.</li>
     </ul>
   </section>
