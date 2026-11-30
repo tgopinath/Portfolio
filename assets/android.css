@@ -1,30 +1,96 @@
-/* Android apps: every APK as a compact row, A to Z, with filter chips (assets/android.js). */
-.aa-filter button{min-height:44px;padding:8px 16px}
-.aa-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(360px,100%),1fr));gap:12px}
-.aa-app{display:grid;grid-template-columns:56px 1fr;grid-template-rows:1fr auto;align-items:start;column-gap:14px;row-gap:12px;padding:16px;background:var(--surface);border:1px solid var(--line);border-radius:16px;min-width:0}
-.aa-app[hidden]{display:none}
-.aa-app > img{grid-row:1 / span 2;width:56px;height:56px;border-radius:14px;display:block;box-shadow:0 0 0 1px #141a2614}
-.aa-body{min-width:0}
-.aa-name{font-size:16px;line-height:1.3;font-weight:600;letter-spacing:-.01em}
-.aa-name a{color:var(--text);text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px}
-.aa-name a:hover{text-decoration-color:currentColor}
-.aa-body p{margin:4px 0 0;font-size:14px;line-height:1.4;color:var(--muted)}
-.aa-body p.aa-notes{display:flex;flex-wrap:wrap;gap:4px 10px;margin-top:6px;font-size:13px;color:var(--faint)}
-.aa-notes > *{display:inline-flex;align-items:center;gap:5px}
-.aa-notes > *:before{content:"";width:5px;height:5px;border-radius:50%;background:currentColor;opacity:.6}
-.aa-notes a{color:var(--muted);text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:2px}
-.aa-notes a:hover{color:var(--text)}
-.aa-dl{grid-column:2;justify-self:start;align-self:end;display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:6px 14px 6px 11px;border-radius:999px;background:var(--text);color:var(--bg);border:1px solid var(--text);white-space:nowrap;transition:background .2s,color .2s}
-.aa-dl:hover{background:var(--surface);color:var(--text)}
-.aa-dl svg{width:18px;height:18px;color:#3ddc84;flex:none}
-.aa-dl:hover svg{color:#1a8a4f}
-.aa-dl span{display:flex;align-items:baseline;gap:8px;line-height:1.2}
-.aa-dl b{font-size:14px;font-weight:600}.aa-dl small{font-size:12px;opacity:.8}
-@media(max-width:430px){.aa-app{grid-template-columns:48px 1fr;column-gap:12px;padding:14px}.aa-app > img{width:48px;height:48px;border-radius:12px}}
+/* Android apps, styled after Google Play on the web (Material 3): developer header, filter chips,
+   a Featured row of large cards and a grid of app tiles with a green Install button.
+   Markup: portfolio-agent/tools/android-section.mjs. Behaviour: assets/android.js. Scoped to #android. */
+#android{
+  --aa-ink:#1f1f1f; --aa-ink2:#444746; --aa-ink3:#5e5e5e; --aa-outline:#747775; --aa-div:#e3e3e3;
+  --aa-hover:#1f1f1f0d; --aa-press:#1f1f1f1a; --aa-green:#01875f; --aa-green-d:#056449; --aa-green-t:#e6f4ea; --aa-sel:#c4eed0; --aa-sel-ink:#0d3d26;
+  color:var(--aa-ink); font-family:var(--sans); padding-block:8px;
+}
+#android :focus-visible{outline:2px solid var(--aa-green);outline-offset:2px;border-radius:8px}
 
-/* Download button appears on hover (and keyboard focus) on devices that can hover; always visible on touch screens */
+/* header: like a Play developer page */
+.aa-head{display:flex;align-items:center;gap:16px;margin:0 0 12px}
+.aa-mark{flex:none;display:grid;place-items:center;width:56px;height:56px;border-radius:50%;background:var(--aa-green-t);color:var(--aa-green)}
+.aa-mark svg{width:30px;height:30px}
+.aa-head h2{font-family:var(--sans);font-size:clamp(26px,3.2vw,36px);line-height:1.15;font-weight:600;letter-spacing:-.02em;text-transform:none;color:var(--aa-ink)}
+.aa-sub{margin:4px 0 0;display:flex;flex-wrap:wrap;font-size:14px;font-weight:500;color:var(--aa-green)}
+.aa-sub span + span:before{content:"·";margin:0 7px;color:var(--aa-ink3)}
+.aa-sub b{font-weight:500}
+.aa-note{margin:0 0 20px;max-width:64ch;font-size:14px;line-height:1.5;color:var(--aa-ink2)}
+
+/* filter chips: M3 filter chips as Play uses them */
+.aa-filter{display:flex;gap:8px;margin:0 0 28px;overflow-x:auto;scrollbar-width:none;padding:2px;margin-inline:-2px}
+.aa-filter::-webkit-scrollbar{display:none}
+.aa-filter button{flex:none;display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--aa-outline);background:#fff;color:var(--aa-ink2);font:inherit;font-size:14px;font-weight:500;cursor:pointer;transition:background .15s}
+.aa-filter button:hover{background:#f3f3f3}
+.aa-filter button i{font-style:normal;font-weight:400;color:var(--aa-ink3)}
+.aa-filter .aa-check{display:none;width:18px;height:18px;margin-left:-6px}
+.aa-filter button[aria-pressed=true]{background:var(--aa-sel);border-color:var(--aa-sel);color:var(--aa-sel-ink);padding-left:14px}
+.aa-filter button[aria-pressed=true] i{color:var(--aa-sel-ink)}
+.aa-filter button[aria-pressed=true] .aa-check{display:block}
+
+/* section headings inside the store */
+.aa-rowhead{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 14px}
+.aa-rowhead h3,.aa-gridh{font-size:20px;line-height:1.3;font-weight:600;letter-spacing:-.01em;color:var(--aa-ink)}
+.aa-gridh{margin:36px 0 10px}
+
+/* Featured: Play's large cards, horizontal scroll with snap */
+.aa-featwrap{position:relative}
+.aa-arrows{display:none;gap:8px}
+.aa-arrows button{display:grid;place-items:center;width:44px;height:44px;border-radius:50%;border:1px solid var(--aa-div);background:#fff;color:var(--aa-ink2);cursor:pointer}
+.aa-arrows button:hover:not(:disabled){background:#f3f3f3}
+.aa-arrows button:disabled{opacity:.38;cursor:default}
+.aa-arrows svg{width:24px;height:24px}
+@media (hover:hover) and (pointer:fine){.aa-arrows{display:flex}}
+.aa-featured{list-style:none;margin:0 calc(-1 * var(--gut));padding:0 var(--gut) 6px;display:grid;grid-auto-flow:column;grid-auto-columns:min(82vw,384px);gap:16px;overflow-x:auto;scroll-snap-type:x mandatory;scroll-padding-inline:var(--gut);scrollbar-width:none;overscroll-behavior-x:contain}
+.aa-featured::-webkit-scrollbar{display:none}
+@media (min-width:1340px){.aa-featured{margin-inline:0;padding-inline:0;scroll-padding-inline:0}}
+.aa-feat{scroll-snap-align:start;min-width:0}
+.aa-feat > a{display:block;border-radius:16px;color:inherit}
+.aa-shot{display:block;width:100%;height:auto;aspect-ratio:16/10;object-fit:cover;object-position:top;border-radius:16px;background:#f1f3f4;box-shadow:inset 0 0 0 1px #0000000f;transition:filter .2s}
+.aa-feat > a:hover .aa-shot{filter:brightness(.96)}
+.aa-fbar{display:flex;align-items:center;gap:12px;padding:12px 4px 4px}
+.aa-fbar img{flex:none;width:48px;height:48px;border-radius:22%;box-shadow:0 0 0 1px #0000000f}
+.aa-fbar > span{display:flex;flex-direction:column;min-width:0}
+.aa-fbar b{font-size:16px;font-weight:500;line-height:1.3}
+.aa-fbar small{font-size:14px;line-height:1.35;color:var(--aa-ink3);display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+
+/* app grid: squircle icon, name, one line, grey meta row, Install */
+.aa-list{list-style:none;margin:0 -12px;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(360px,100%),1fr));gap:4px 8px}
+.aa-app{position:relative;display:grid;grid-template-columns:64px minmax(0,1fr) auto;align-items:center;column-gap:16px;padding:12px;border-radius:12px;min-width:0;transition:background .15s}
+.aa-app[hidden]{display:none}
+.aa-app:has(.aa-open):hover{background:var(--aa-hover)}
+.aa-app:has(.aa-open):active{background:var(--aa-press)}
+.aa-icon{width:64px;height:64px;border-radius:22%;display:block;box-shadow:0 0 0 1px #0000000f,0 1px 2px #0000001a;align-self:start}
+.aa-body{min-width:0}
+.aa-name{font-size:16px;line-height:1.35;font-weight:500;letter-spacing:0;color:var(--aa-ink)}
+.aa-open{color:inherit}
+.aa-open:after{content:"";position:absolute;inset:0;border-radius:12px}
+.aa-open:focus-visible{outline:none}
+.aa-open:focus-visible:after{outline:2px solid var(--aa-green);outline-offset:-2px}
+.aa-line{margin:2px 0 0;font-size:14px;line-height:1.4;color:var(--aa-ink2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.aa-meta{margin:4px 0 0;display:flex;flex-wrap:wrap;font-size:12px;line-height:1.4;color:var(--aa-ink3)}
+.aa-meta span + span:before{content:"·";margin:0 6px}
+.aa-chips{margin:8px 0 0;display:flex;flex-wrap:wrap;gap:6px}
+.aa-chips > *{position:relative;z-index:1;display:inline-flex;align-items:center;min-height:28px;padding:0 10px;border-radius:8px;border:1px solid var(--aa-div);font-size:12px;font-weight:500;color:var(--aa-ink2);background:#fff}
+.aa-chips a:hover{background:#f3f3f3}
+.aa-chips a:after{content:"";position:absolute;inset:-8px 0}
+.aa-dl{position:relative;z-index:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:88px;min-height:44px;padding:0 18px 0 14px;border-radius:8px;background:var(--aa-green);color:#fff;font-size:14px;font-weight:500;white-space:nowrap;transition:background .15s,box-shadow .15s}
+.aa-dl:hover{background:var(--aa-green-d);box-shadow:0 1px 3px #0000004d}
+.aa-dl svg{width:18px;height:18px;flex:none}
+#android .aa-dl:focus-visible{outline-offset:3px}
+
+@media (max-width:430px){
+  .aa-list{margin-inline:-8px}
+  .aa-app{grid-template-columns:56px minmax(0,1fr) auto;column-gap:12px;padding:12px 8px}
+  .aa-icon{width:56px;height:56px}
+  .aa-dl{min-width:0;padding:0 14px}
+  .aa-dl svg{display:none}
+}
+
+/* Install shows on hover / keyboard focus where the device can hover; always visible on touch screens */
 @media (hover:hover) and (pointer:fine){
-  .aa-app .aa-dl{opacity:0;transform:translateY(4px);transition:opacity .18s ease,transform .18s ease}
+  .aa-app .aa-dl{opacity:0;transform:translateY(2px);transition:opacity .16s ease,transform .16s ease,background .15s}
   .aa-app:hover .aa-dl,.aa-app:focus-within .aa-dl{opacity:1;transform:none}
 }
-@media (prefers-reduced-motion:reduce){.aa-app .aa-dl{transition:none;transform:none}}
+@media (prefers-reduced-motion:reduce){.aa-app .aa-dl{transition:none;transform:none}.aa-featured{scroll-behavior:auto}}
