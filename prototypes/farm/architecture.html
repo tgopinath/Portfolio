@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Farm Manager architecture</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Rajdhani:wght@600;700&display=swap">
+<link rel="stylesheet" href="../_arch/arch.css">
+<script type="module" src="../_arch/arch.js"></script>
+</head>
+<body><main class="wrap">
+<div class="kicker">Architecture</div>
+<h1>Farm Manager</h1>
+<p class="lead">Farm Manager is one app for running a small goat, cow and chicken farm: animals and flocks, money and bank balances, feed and medicine stock, upkeep tasks, CCTV, and a photo-based AI health check. It is a single Expo (React Native) codebase that runs on iPhone, Android and the web. The main idea is that one set of pure rules (<code>summary.js</code>) works out the dashboard numbers and the "Needs attention" list, and the same file runs on the server, in the browser demo and on the phone, so the dashboard, the reminders and the notifications always agree.</p>
+<div class="glance">
+  <div><b>Platforms</b><span>Web, Android (APK), iOS (Simulator build). One Expo codebase.</span></div><div><b>Stack</b><span>Expo SDK 58, React Native 0.88, expo-router, TypeScript. Node and Express API.</span></div>
+  <div><b>Data</b><span>Server: Zoho Catalyst Data Store or a JSON file. Demo: localStorage.</span></div><div><b>Hosting</b><span>Vercel (web demo). Catalyst AppSail staging script for the full app.</span></div>
+</div>
+<nav class="toc" aria-label="On this page"><a href="#system">System</a><a href="#flow">User flow</a><a href="#data">Data flow</a><a href="#modules">Modules</a><a href="#platforms">Platforms</a><a href="#sources">Data sources</a><a href="#quality">Offline, privacy, accessibility</a><a href="#deploy">Build &amp; deploy</a><a href="#limits">Limits &amp; next</a></nav>
+
+<h2 id="system">System architecture</h2>
+<p>The app has two modes, picked at build time by <code>EXPO_PUBLIC_DEMO</code>. In the <b>full mode</b>, every screen talks to a small Node/Express API over <code>/api</code>. The server keeps the whole farm in memory and writes each change through to Zoho Catalyst Data Store (one table, <code>farm_records</code>) or, without Catalyst settings, to <code>server/data/db.json</code>. The server also calls Anthropic's Claude vision model for the AI health check.</p>
+<p>In the <b>demo mode</b>, which is what the live site, the APK and the iOS Simulator build use today, the API module is swapped for <code>lib/demo.ts</code>. It seeds a sample farm, keeps it in the browser's localStorage, and runs the very same <code>summary.js</code> to build the dashboard. The AI check is switched off there because it needs the server's API key; the app says so instead of faking a result.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart LR
+  subgraph UI["Client: Expo app"]
+    R["expo-router screens"]
+    H["hooks.ts loaders"]
+    A["api.ts"]
+  end
+  subgraph ST["State and storage"]
+    D["demo.ts<br>localStorage"]
+    AS["AsyncStorage<br>server URL and key"]
+  end
+  subgraph SV["Farm server: Node and Express"]
+    E["index.js routes"]
+    M["store.js<br>in-memory maps"]
+    F["db.json file"]
+  end
+  subgraph EXT["External services"]
+    CAT["Zoho Catalyst<br>Data Store"]
+    AI["Anthropic API<br>Claude vision"]
+    CAM["CCTV streams<br>HLS, MJPEG, snapshot"]
+  end
+  R --> H --> A
+  A -->|"demo build"| D
+  A -->|"full build"| E
+  A --> AS
+  E --> M
+  M -->|"no Catalyst env"| F
+  M -->|"FARM_CATALYST_*"| CAT
+  E -->|"POST /api/diagnose"| AI
+  E -->|"camera check"| CAM
+  R -->|"WebView or iframe"| CAM
+</pre><figcaption>Where each piece runs. The demo build never reaches the server; the full build never touches localStorage.</figcaption></figure>
+<figure class="diagram"><pre class="mermaid">
+flowchart LR
+  subgraph SH["Native shells"]
+    AN["Android APK<br>expo prebuild and Gradle"]
+    IO["iOS app<br>expo prebuild and xcodebuild"]
+  end
+  subgraph HO["Hosting"]
+    VE["Vercel<br>farm-manager-lemon.vercel.app"]
+    GR["GitHub release<br>farm-manager.apk"]
+    AP["Catalyst AppSail<br>staging script only"]
+  end
+  CODE["app/ source"] --> AN --> GR
+  CODE --> IO
+  CODE --> VE
+  CODE --> AP
+</pre><figcaption>Native shells and hosting. Android and iOS are real React Native builds, not web wrappers.</figcaption></figure>
+
+<h2 id="flow">Main user flow</h2>
+<p>The core job is the morning check: open the app, see what needs doing, and settle it without leaving the Overview. Each reminder row carries the one action that clears it, and every change shows a toast with Undo.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  S([Open app]) --> O["Overview loads summary"]
+  O --> K["Headline figures<br>livestock, net, balance, feed left"]
+  O --> N["Needs attention list"]
+  N --> Q{"Reminder kind"}
+  Q -->|"vaccination"| V["Mark given<br>sets givenDate"]
+  Q -->|"maintenance"| MT["Mark done<br>sets lastDone"]
+  Q -->|"low balance"| I["Add income form"]
+  Q -->|"low feed or stock"| RS["Restock form"]
+  Q -->|"sick animal"| AN["Animal page"]
+  AN --> HC["Health check<br>photo to AI"]
+  V --> U["Toast with Undo"]
+  MT --> U
+  U --> O
+  I --> O
+  RS --> O
+</pre></figure>
+
+<h2 id="data">Data flow and state</h2>
+<p>Every screen loads through <code>useLoader</code> in <code>hooks.ts</code>, which refetches whenever the screen comes into focus, so an edit on one screen shows up on the next. There is no client-side cache or sync queue: in full mode the server is the single source of truth, and in demo mode localStorage is. Records are plain JSON documents in eight collections: animals, health, vaccinations, transactions, accounts, inventory, maintenance and cameras.</p>
+<table><thead><tr><th>State</th><th>Where it lives</th></tr></thead><tbody>
+<tr><td>Farm records (full)</td><td>Server memory, written through to Catalyst <code>farm_records</code> (collection, rec_id, data) or <code>server/data/db.json</code></td></tr>
+<tr><td>Farm records (demo)</td><td>localStorage key <code>farm.demo.v2</code> in the browser. On phones there is no localStorage, so it is kept in memory until the app closes</td></tr>
+<tr><td>Server address, access key</td><td>AsyncStorage keys <code>farm.serverUrl</code>, <code>farm.accessKey</code></td></tr>
+<tr><td>Reminders on the phone</td><td>Local notifications from expo-notifications, rebuilt on every dashboard load</td></tr>
+<tr><td>Dashboard numbers</td><td>Not stored. Worked out on each request by <code>summary.js</code></td></tr>
+</tbody></table>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  SC["Screen gains focus"] --> L["useLoader refresh"]
+  L --> DM{"DEMO build?"}
+  DM -->|"yes"| DS["demo.ts reads farm.demo.v2"]
+  DS --> SJ1["summary.js in the browser"]
+  DM -->|"no"| RQ["fetch /api with x-farm-key"]
+  RQ --> SJ2["summary.js on the server"]
+  SJ1 --> UI["Overview renders"]
+  SJ2 --> UI
+  UI --> NT{"Native phone?"}
+  NT -->|"yes"| SCH["scheduleReminders<br>8 am local notifications"]
+  NT -->|"no"| END([Shown on screen only])
+</pre><figcaption>The same summary.js runs in both places. A server test fails if the two copies ever differ.</figcaption></figure>
+
+<h3>The AI health check request</h3>
+<p>The photo is picked with expo-image-picker at half quality and sent as base64. The server asks Claude for a structured answer that must match a Zod schema (status, confidence, visible signs, possible conditions, advice, call the vet). If an animal was chosen, the result is saved to its health log, and a "likely sick" or "urgent" result marks the animal as sick, which then appears in Needs attention.</p>
+<figure class="diagram"><pre class="mermaid">
+sequenceDiagram
+  participant U as Farmer
+  participant App as Health check screen
+  participant S as Farm server
+  participant C as Claude vision
+  participant DB as store.js
+  U->>App: Take or choose photo
+  App->>S: POST /api/diagnose with base64, species, notes, animalId
+  S->>S: Check x-farm-key and ANTHROPIC_API_KEY
+  S->>C: messages.parse with image and Zod output format
+  C-->>S: Assessment JSON
+  alt animalId given
+    S->>DB: create health entry, kind ai
+    S->>DB: set status sick if likely_sick or urgent
+  end
+  S-->>App: result and saved entry
+  App-->>U: Assessment card with vet advice
+</pre><figcaption>The CCTV variant, POST /api/cameras/:id/check, has the server fetch a JPEG snapshot from the camera first, then runs the same check without saving it.</figcaption></figure>
+
+<h3>How "Needs attention" is ranked</h3>
+<p><code>reminders()</code> in <code>summary.js</code> builds one list from five sources, gives each item a level, then sorts by level (overdue first, then warning, then due this week) and, within a level, by date. Vaccinations and maintenance only appear inside a 7-day window.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  VA["Vaccinations not given<br>due within 7 days"] --> LV
+  ST["Stock items that are low"] --> LV
+  BA["Accounts below minimum"] --> LV
+  MA["Maintenance due within 7 days"] --> LV
+  SI["Animals marked sick"] --> LV
+  LV{"Assign level"} -->|"past due, empty stock,<br>negative balance"| OV["overdue = 0"]
+  LV -->|"low stock, low balance,<br>sick animal"| WA["warning = 1"]
+  LV -->|"due in 0 to 7 days"| DU["due = 2"]
+  OV --> SO["Sort by level, then date"]
+  WA --> SO
+  DU --> SO
+  SO --> LIST["Needs attention list"]
+</pre></figure>
+
+<h3>Feed stock and days left</h3>
+<p>Each inventory item can carry a quantity, a daily use and a minimum level. Days left is <code>floor(quantity / dailyUse)</code>; an item with no daily use has no days-left figure. The item counts as low when it is at or under its minimum, or when 5 days or fewer are left. The Overview's "Feed left" figure shows the feed that runs out first, and its meters fill against a 21-day scale.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  IT["Inventory item"] --> DU{"dailyUse above 0?"}
+  DU -->|"yes"| DL["daysLeft = floor of quantity / dailyUse"]
+  DU -->|"no"| NL["daysLeft = none"]
+  DL --> LO{"quantity at or below minLevel<br>or daysLeft 5 or less?"}
+  NL --> LO2{"quantity at or below minLevel?"}
+  LO -->|"yes"| R["Reminder: running low"]
+  LO2 -->|"yes"| R
+  LO -->|"no"| OK["No reminder"]
+  LO2 -->|"no"| OK
+  R --> LVL{"empty or 0 days left?"}
+  LVL -->|"yes"| OV["overdue"]
+  LVL -->|"no"| WA["warning"]
+</pre><figcaption>Feed items become "feed" reminders; medicine, equipment and produce become "stock" reminders.</figcaption></figure>
+
+<h2 id="modules">Key modules</h2>
+<table><thead><tr><th>File / module</th><th>Responsibility</th></tr></thead><tbody>
+<tr><td><code>app/src/app/</code></td><td>expo-router screens: five tabs (Overview, Animals, Money, Stock, Cameras), animal and camera pages, one shared edit form, health check, vaccinations, settings</td></tr>
+<tr><td><code>lib/api.ts</code></td><td>Server address and access key, the <code>request</code> wrapper, and the switch between the live API and the demo store</td></tr>
+<tr><td><code>lib/demo.ts</code></td><td>Sample farm dated relative to today, localStorage persistence, reset</td></tr>
+<tr><td><code>lib/summary.js</code></td><td>Dashboard figures, account balances, stock levels, maintenance due dates, ranked reminders. Identical to the server copy</td></tr>
+<tr><td><code>lib/hooks.ts</code></td><td>Load on focus; the summary loader also schedules notifications</td></tr>
+<tr><td><code>lib/notify.ts</code></td><td>8 am local notifications on due dates and a next-morning digest of urgent items</td></tr>
+<tr><td><code>lib/schema.ts</code></td><td>Field lists for every record type, so one form adds and edits all of them</td></tr>
+<tr><td><code>lib/theme.ts</code></td><td>Slate and indigo palette, light and dark, the <code>M3</code> and <code>HIG</code> flags and their colour roles, Inter or San Francisco</td></tr>
+<tr><td><code>components/ui.tsx</code></td><td>Shared building blocks that change shape per platform: cards, lists, buttons, chips, sheets, FAB, toast</td></tr>
+<tr><td><code>components/ios.tsx</code></td><td>SF Symbols mapping, haptics, large-title navigation bar, bar buttons for the iOS look</td></tr>
+<tr><td><code>components/CameraPlayer</code></td><td>Plays a camera in a WebView on phones and an iframe on the web, via a tiny HTML page</td></tr>
+<tr><td><code>server/src/index.js</code></td><td>Express routes, access-key check, diagnose and camera-check routes, serves a built web app when present</td></tr>
+<tr><td><code>server/src/store.js</code></td><td>In-memory collections with write-through to Catalyst or a JSON file</td></tr>
+<tr><td><code>server/src/catalyst.js</code></td><td>Catalyst Data Store REST calls, OAuth refresh-token exchange, pagination</td></tr>
+<tr><td><code>server/src/diagnose.js</code></td><td>Prompt, Zod schema and Claude call for the photo check</td></tr>
+</tbody></table>
+
+<h2 id="platforms">Platforms</h2>
+<p>All three platforms are the same React Native code. The look is chosen at run time by two flags in <code>app/src/lib/theme.ts</code>; there is no separate web wrapper or Capacitor shell for this app.</p>
+<table><thead><tr><th>Platform</th><th>How it is built and how it looks</th></tr></thead><tbody>
+<tr><td>Web</td><td>Expo web export (react-native-web), single-page output. Its own neutral slate look with one indigo, Inter, a sidebar from 900 px up and bottom tabs below</td></tr>
+<tr><td>Android</td><td><code>M3</code> flag: Material Design 3 colour roles generated by the Kolam M3 kit for the app's indigo, top app bar, navigation bar, ripples, M3 buttons, chips, fields, snackbar, sheet and FAB. Built by <code>scripts/build-apk.sh</code></td></tr>
+<tr><td>iOS</td><td><code>HIG</code> flag: Apple HIG system grouped colours, San Francisco, large-title headers, floating tab bar, SF Symbols via expo-symbols, inset grouped lists, capsule buttons, sheets, haptics. Built for the Simulator by <code>scripts/build-ios-sim.sh</code></td></tr>
+</tbody></table>
+<p>On the web, <code>?app=android</code> and <code>?app=ios</code> preview the two native looks, and iOS wins if both are given. The M3 and HIG looks are implemented in React Native styles here; they do not use the Kolam CSS kits that the HTML apps use, only the colour roles from the Kolam M3 generator and the Kolam iOS kit's accessible grey for secondary text.</p>
+
+<h2 id="sources">Data sources and APIs</h2>
+<table><thead><tr><th>Source</th><th>Used for</th><th>Licence / key</th></tr></thead><tbody>
+<tr><td>Anthropic Messages API</td><td>Photo health check, structured output; model from <code>FARM_AI_MODEL</code>, default <code>claude-opus-5</code></td><td><code>ANTHROPIC_API_KEY</code> or <code>ANTHROPIC_AUTH_TOKEN</code>, server only</td></tr>
+<tr><td>Zoho Catalyst Data Store</td><td>Durable storage for the hosted server</td><td><code>FARM_CATALYST_PROJECT_ID</code>, <code>_CLIENT_ID</code>, <code>_CLIENT_SECRET</code>, <code>_REFRESH_TOKEN</code>, <code>_ENV</code>, <code>_TABLE</code>, plus <code>ZOHO_DC</code></td></tr>
+<tr><td>Farm CCTV</td><td>Live view (HLS, MJPEG, JPEG snapshot) and snapshot checks</td><td>The farmer's own camera URLs</td></tr>
+<tr><td>hls.js (jsDelivr CDN)</td><td>HLS playback in browsers without native HLS</td><td>Apache 2.0, no key</td></tr>
+<tr><td>Mux test stream</td><td>The demo farm's sample camera</td><td>Public test stream</td></tr>
+<tr><td>Inter (Google Fonts package)</td><td>Text on web and Android</td><td>OFL</td></tr>
+</tbody></table>
+<p>Server access is guarded by an optional shared passphrase, <code>FARM_ACCESS_KEY</code>, which the app sends in the <code>x-farm-key</code> header. There are no user accounts; a Google sign-in was tried and removed on 13 November 2026.</p>
+
+<h2 id="quality">Offline, performance, privacy and accessibility</h2>
+<p><b>Offline.</b> The demo build works fully offline after the first load because everything is in the browser. The full build has no offline queue: if the server cannot be reached, screens show an error with a Retry button. There is no service worker in the source.</p>
+<p><b>Performance.</b> The farm is small by design (thousands of rows), so the server keeps it all in memory and the summary is recomputed on each request. File writes are debounced by 50 ms. Photos are sent at half quality, and the API accepts bodies up to 15 MB.</p>
+<p><b>Privacy.</b> Demo data never leaves the device. In the full build, farm data stays on the farmer's server, and photos go only to Anthropic for the check. The API key is read on the server and never shipped to the app. <code>stage-appsail.mjs</code> copies only an allow-list of env var names into the git-ignored AppSail config.</p>
+<p><b>Accessibility.</b> Colour is kept for status only (amber, red, green), and every status also has a text badge. Buttons and rows carry accessibility roles and labels, iOS secondary text is darkened to pass WCAG AA, tap targets on iOS are 44 pt, and light and dark themes follow the system setting. The AI result always says it is a screening aid, not a diagnosis.</p>
+
+<h2 id="deploy">Build and deploy</h2>
+<p>Vercel builds the web demo straight from GitHub <code>main</code> using <code>app/vercel.json</code>: <code>EXPO_PUBLIC_DEMO=1 npx expo export --platform web</code>, with every path rewritten to <code>index.html</code>. Both portfolio frames (web and mobile) load that live site, so "one sample farm, saved in your browser" is literally the demo store in <code>lib/demo.ts</code>. The local <code>vercel-web/</code> folder is an older pre-built export from 30 October with its own Vercel link; it is git-ignored, and the live site's bundle no longer matches it.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart LR
+  Dev["Local folder"] --> GH["GitHub main"]
+  GH --> VB["Vercel build<br>demo web export"]
+  VB --> Web["farm-manager-lemon.vercel.app"]
+  Dev --> APK["build-apk.sh<br>demo, Gradle release"]
+  APK --> REL["GitHub release v1.0.0"]
+  Dev --> SIM["build-ios-sim.sh<br>demo, Simulator .app"]
+  Dev --> DEMO["build-demo.mjs<br>prototype/app for Pages"]
+  Dev --> SAIL["stage-appsail.mjs<br>API and web build"]
+  SAIL -.-> CAT["catalyst deploy<br>not set up yet"]
+</pre><figcaption>Native builds run in a temporary copy of app/, so the repo never holds generated android/ or ios/ folders.</figcaption></figure>
+<p>Tests: <code>cd server &amp;&amp; npm test</code> covers livestock counts, monthly totals, balances, every reminder type, the stock and maintenance helpers, and checks that the app's copy of <code>summary.js</code> matches the server's. <code>npx tsc --noEmit</code> type-checks the app.</p>
+
+<h2 id="limits">Known limits and next steps</h2>
+<ul>
+<li>The full server mode is not hosted anywhere yet. The Catalyst project and AppSail deploy, and an Anthropic key on a server, are still to do, so the public app is the demo only and the AI check is off in it.</li>
+<li>The APK and iOS build are demo builds too. On phones the demo farm lives in memory, so changes are lost when the app closes.</li>
+<li>No offline queue or conflict handling in full mode. Two phones writing the same record at once: the last write wins.</li>
+<li>Access is one shared passphrase, not per-person accounts.</li>
+<li>The low-stock thresholds differ a little by screen: reminders use 5 days, the Overview feed meter turns red at 3 and amber at 7, and the Stock tab turns red at 2. Worth unifying.</li>
+<li>Browsers and WebViews cannot play RTSP; such cameras need a gateway like go2rtc or MediaMTX. Camera AI checks only work when the server can reach the camera.</li>
+<li>The iOS build targets the Simulator only; a device build needs an Apple developer account (EAS is documented in the README).</li>
+</ul>
+
+<footer>Written from the source code on 17 November 2026. Source: github.com/tgopinath/farm-manager</footer>
+</main></body></html>

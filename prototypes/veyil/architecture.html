@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Veyil architecture</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Rajdhani:wght@600;700&display=swap">
+<link rel="stylesheet" href="../_arch/arch.css">
+<script type="module" src="../_arch/arch.js"></script>
+</head>
+<body><main class="wrap">
+<div class="kicker">Architecture</div>
+<h1>Veyil (வெயில்)</h1>
+<p class="lead">Veyil is a storefront for solar-dried vegetables: flakes, powders, root vegetables, leaves, pickles and vathal from a Tamil Nadu dry house. Shoppers browse by what a product is, by the dish they want to cook, or by how fast it is ready, and fill a cart that lives in their browser. A small admin panel lets the owner add or edit products without touching code. The main engineering idea: the whole catalogue ships as a static file, every packshot is drawn in code from a seeded recipe, and admin changes are a thin override layer stored as one JSON file in Vercel Blob and merged over the built-in catalogue by product id.</p>
+<div class="glance">
+  <div><b>Platforms</b><span>Web store and admin; Android app (Capacitor, Material 3); iOS app (SwiftUI WKWebView, Apple HIG)</span></div><div><b>Stack</b><span>Vanilla JS, no build step; two Vercel Functions; <code>@vercel/blob</code></span></div>
+  <div><b>Data</b><span>Built-in catalogue in <code>data.js</code> (34 products) plus admin overrides in one Blob JSON file; cart in localStorage</span></div><div><b>Hosting</b><span>Vercel, deployed with the Vercel CLI (not git-connected)</span></div>
+</div>
+<nav class="toc" aria-label="On this page"><a href="#system">System</a><a href="#flow">User flow</a><a href="#data">Data flow</a><a href="#modules">Modules</a><a href="#platforms">Platforms</a><a href="#sources">Data sources</a><a href="#quality">Offline, privacy, accessibility</a><a href="#deploy">Build &amp; deploy</a><a href="#limits">Limits &amp; next</a></nav>
+
+<h2 id="system">System architecture</h2>
+<p>The store is a single HTML page with plain scripts loaded in order: <code>credits.js</code>, <code>data.js</code>, <code>art.js</code>, <code>app-mode.js</code>, then <code>store.js</code>. There is no framework and no bundler. <code>store.js</code> is one async function that first asks <code>/api/products</code> for admin-made changes (with a 2.5 second timeout), merges them over the built-in products, then starts a hash router.</p>
+<p>The server side is two Vercel Functions. <code>api/products.js</code> serves the saved products publicly and accepts admin saves and deletes. <code>api/upload.js</code> takes product photos from the admin. Both use <code>api/_store.js</code>, which writes to Vercel Blob when the <code>BLOB_READ_WRITE_TOKEN</code> environment variable is set and to the local <code>data/</code> folder otherwise. The native apps are thin shells that load the live site.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart LR
+  subgraph Client["Browser or app web view"]
+    Store["Store page<br>index.html + store.js"]
+    Admin["Admin page<br>admin.html + admin.js"]
+    Art["art.js<br>procedural packshots"]
+  end
+  subgraph State["State and storage"]
+    Data["data.js<br>built-in catalogue"]
+    LS["localStorage<br>cart and theme"]
+    SS["sessionStorage<br>admin login header"]
+  end
+  subgraph Server["Vercel Functions"]
+    P["api/products"]
+    U["api/upload"]
+  end
+  subgraph Blob["Vercel Blob"]
+    J["products.json"]
+    Ph["photos folder"]
+  end
+  subgraph Shells["Native shells"]
+    And["Android Capacitor<br>remote URL"]
+    Ios["iOS WKWebView"]
+  end
+  Store --> Data
+  Store --> Art
+  Store --> LS
+  Store -- "GET" --> P
+  Admin --> SS
+  Admin -- "POST save or delete" --> P
+  Admin -- "POST image" --> U
+  P --> J
+  U --> Ph
+  And --> Store
+  Ios --> Store
+</pre><figcaption>The store works with no server at all: if the API is missing or slow, it shows the built-in catalogue.</figcaption></figure>
+
+<h2 id="flow">Main user flow</h2>
+<p>The core job is to find the right dried ingredient for a dish and order it. The routes are <code>#/</code> (home), <code>#/shop</code> with filters in the query string, <code>#/p/&lt;id&gt;</code> (product), <code>#/story</code>, <code>#/checkout</code> and <code>#/done</code>. Checkout is a demo: the form is validated in the browser, the cart is emptied, and no order or payment is sent anywhere.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  S(["Open the store"]) --> H["Home"]
+  H --> W{"How to browse"}
+  W -- "By type" --> T["Shop filtered by type"]
+  W -- "By dish" --> D["Shop filtered by dish"]
+  W -- "Search" --> Q["Search suggestions or results"]
+  T --> F["Refine: form, spice, ready without soaking, sort"]
+  D --> F
+  Q --> F
+  F --> P["Product page<br>fresh vs dried, size, how to cook"]
+  P --> C["Add to cart"]
+  C --> K["Cart drawer<br>free delivery bar, upsell"]
+  K --> O["Checkout form, demo"]
+  O --> V{"Fields valid"}
+  V -- "No" --> O
+  V -- "Yes" --> Done(["Order placed screen<br>cart cleared, nothing sent"])
+</pre></figure>
+
+<h2 id="data">Data flow and state</h2>
+<p>When the store opens, it fetches the saved products and merges them into the built-in list. An item whose id matches a built-in product replaces it; a new id is appended. Items marked hidden are removed from every list but stay in a lookup table, so old carts and gift boxes that reference them still resolve.</p>
+<figure class="diagram"><pre class="mermaid">
+sequenceDiagram
+  participant B as Store page
+  participant D as data.js
+  participant A as api/products
+  participant X as Vercel Blob
+  B->>D: read built-in PRODUCTS
+  B->>A: GET, 2.5 s timeout
+  A->>X: list and fetch products.json
+  X-->>A: saved items
+  A-->>B: JSON, CDN cached about 30 s
+  B->>B: replace by id or append
+  B->>B: drop hidden items from lists
+  B->>B: start hash router and render
+</pre><figcaption>If the request fails or times out, the catch block is silent and the store renders the built-in catalogue only.</figcaption></figure>
+
+<h3>The admin save and override path</h3>
+<p>The admin signs in with HTTP Basic authentication. The browser keeps the encoded header in <code>sessionStorage</code> for the tab and sends it with every write. On the server, <code>isAdmin</code> compares the user name and password against the <code>ADMIN_USER</code> and <code>ADMIN_PASSWORD</code> environment variables using SHA-256 hashes and a constant-time comparison, and waits 800 ms after a wrong attempt to slow down guessing. Saved products are cleaned to a fixed shape (known fields only, enums checked, numbers clamped, colours validated) before they are written.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  E["Admin edits a product<br>live preview uses the store's own art"] --> Ph{"New photo"}
+  Ph -- "Yes" --> R["Resize in browser to 1200 px JPEG"]
+  R --> UP["POST api/upload"]
+  UP --> PB["Blob photos folder<br>public URL returned"]
+  PB --> SV
+  Ph -- "No" --> SV["POST api/products, action save"]
+  SV --> AU{"Basic auth matches env vars"}
+  AU -- "No" --> X401["401 after 800 ms delay"]
+  AU -- "Yes" --> CL["clean: known fields, checked values"]
+  CL --> WR["Replace by id or append<br>write products.json to Blob"]
+  WR --> GET["Public GET api/products"]
+  GET --> M["Store merges over data.js by id"]
+</pre><figcaption>Editing a built-in product stores an override; "Reset to original" deletes that override so the data.js version shows again.</figcaption></figure>
+
+<table><thead><tr><th>State</th><th>Where it lives</th><th>Notes</th></tr></thead><tbody>
+<tr><td>Built-in catalogue</td><td><code>data.js</code> globals</td><td>7 types, 8 dishes, 34 products, reviews and a list of photos that show the dried product</td></tr>
+<tr><td>Admin overrides and new products</td><td>Vercel Blob <code>products.json</code> (local: <code>data/products.json</code>)</td><td>One JSON array, public read, written with overwrite</td></tr>
+<tr><td>Product photos</td><td>Vercel Blob <code>photos/</code> (local: <code>data/uploads/</code>)</td><td>JPEG, PNG or WebP, up to 4 MB, random suffix in the name</td></tr>
+<tr><td>Cart</td><td>localStorage <code>veyil.cart</code></td><td>Array of product id, size index and quantity; lines for unknown ids are dropped on load</td></tr>
+<tr><td>Theme choice</td><td>localStorage <code>veyil.theme</code></td><td>Light or dark override of the system setting</td></tr>
+<tr><td>Admin sign-in</td><td>sessionStorage <code>veyil.admin</code></td><td>Cleared when the tab closes</td></tr>
+<tr><td>Current view and filters</td><td>URL hash</td><td>Shareable, back button works</td></tr>
+</tbody></table>
+
+<h3>Procedural packshots</h3>
+<p>There are no product photos in the catalogue by default. <code>art.js</code> draws every packshot as SVG from the product's art spec (piece type, colours, background, flags). A small seeded random generator uses the product id as its seed, so the same product always draws the same picture. The store caches each drawing and rewrites the SVG ids for every copy on the page; without that, a copy inside the hidden mega menu would own the gradient ids and the visible copies would lose their fills.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  P["Product with art spec<br>type, colours, bg, flags"] --> S["Seed RNG with product id"]
+  S --> K{"Which scene"}
+  K -- "jar" --> J["Jar scene, pickles"]
+  K -- "box" --> B["Kraft box with mini bowls"]
+  K -- "pieces" --> W["Bowl scene<br>bowl material by type"]
+  K -- "pack view" --> PO["Kraft pouch scene"]
+  W --> SC["Scatter 14 piece shapes<br>flake, ring, chili, leaf and more"]
+  J --> SV["SVG string"]
+  B --> SV
+  PO --> SV
+  SC --> SV
+  SV --> C["Cached per product and view"]
+  C --> ID["Ids rewritten per copy"]
+  ID --> DOM["Inserted in cards, cart, menu"]
+</pre><figcaption>An uploaded photo, when the admin adds one, takes the place of the drawn dried view.</figcaption></figure>
+
+<h2 id="modules">Key modules</h2>
+<table><thead><tr><th>File / module</th><th>Responsibility</th></tr></thead><tbody>
+<tr><td><code>index.html</code></td><td>Store shell: header, mega menu, search, cart drawer, footer, shared SVG filters, script order with <code>?v=</code> cache-busting</td></tr>
+<tr><td><code>store.js</code></td><td>Fetch and merge saved products, hash router, views (home, shop, product, story, checkout, done), search scoring, filters, cart and toasts</td></tr>
+<tr><td><code>data.js</code></td><td>Built-in <code>TYPES</code>, <code>DISHES</code>, <code>FORMS</code>, <code>PRODUCTS</code>, <code>REVIEWS</code>, <code>NOT_FRESH</code></td></tr>
+<tr><td><code>art.js</code></td><td>Seeded SVG packshots: bowl, jar, pouch, box and fresh-produce scenes</td></tr>
+<tr><td><code>credits.js</code></td><td>Wikimedia Commons credits for the reference photos in <code>img/</code></td></tr>
+<tr><td><code>app-mode.js</code>, <code>app-mode.css</code></td><td>Native looks inside the apps: tabs, top bar, back, cart badge, search moved into the page; styles scoped to <code>html.k-android</code> and <code>html.k-ios</code></td></tr>
+<tr><td><code>admin.html</code>, <code>admin.js</code>, <code>admin.css</code></td><td>Sign-in, product list with built-in, edited and added status, editor with live preview, photo resize and upload, save, delete and reset</td></tr>
+<tr><td><code>api/products.js</code></td><td>Public GET of saved products; admin POST for login check, save (with cleaning and validation) and delete</td></tr>
+<tr><td><code>api/upload.js</code></td><td>Admin image upload, type and size checks</td></tr>
+<tr><td><code>api/_store.js</code></td><td>Blob or local file storage, Basic auth check against env vars, JSON response helper</td></tr>
+<tr><td><code>server.mjs</code></td><td>Local dev server on port 5310: static files plus the same API handlers, reads env vars from a local env file, blocks private paths</td></tr>
+<tr><td><code>tools/shots.mjs</code></td><td>Headless Chrome screenshots for the portfolio card</td></tr>
+</tbody></table>
+
+<h2 id="platforms">Platforms</h2>
+<h3>Web</h3>
+<p>In a browser the store uses the Kolam design system with its primary colour re-themed to chilli red (<code>#b5401b</code>), plus light and dark themes. The Kolam M3 and iOS kits are loaded on every page but stay off in a browser, so the website looks the same as before.</p>
+<h3>Android</h3>
+<p>A Capacitor 8 shell (<code>com.gopinath.veyil</code>) with <code>server.url</code> pointing at the live site, so it is a remote shell: it ships no store code, only an offline fallback page. It appends <code>Veyil-Android</code> to the user agent. Inside it the Kolam M3 kit turns on Material Design 3: a top app bar with a cart action, a navigation bar with Home, Shop, Dishes and Our story, filled cards, filter chips and a side-sheet cart. The website header, ribbon and footer columns are hidden. The APK is published on the public Portfolio repo release <code>veyil-v1.0.0</code>, because the Veyil repo itself is private.</p>
+<h3>iOS</h3>
+<p>A SwiftUI app with a <code>WKWebView</code> that loads the live site. It adds <code>Veyil-iOS</code> and <code>Kolam-iOS</code> to the user agent and injects a small <code>window.KolamShell</code> object, which switches on the Kolam iOS kit: large titles, a tab bar with the same four tabs, back buttons and a cart action. The shell adds edge-swipe back, haptics requested by the page, native alerts for <code>confirm()</code>, outside links in Safari's viewer, and an offline screen with Try Again. Source: the public repo tgopinath/Veyil-iOS.</p>
+<p class="note">Both apps are the shopper store only. The footer link to the admin sits in a section the apps hide, so the admin is not reachable from the app navigation. How each kit detects its shell lives in the external Kolam kit scripts and is not verified from this repo.</p>
+
+<h2 id="sources">Data sources and APIs</h2>
+<table><thead><tr><th>Source</th><th>Used for</th><th>Licence / key</th></tr></thead><tbody>
+<tr><td>Built-in catalogue (<code>data.js</code>)</td><td>All products, types, dishes and reviews</td><td>Own content; prices and stock are illustrative</td></tr>
+<tr><td>Wikimedia Commons photos (<code>img/</code>)</td><td>Fresh-produce reference photos on product pages</td><td>Per-photo licences listed in <code>credits.js</code> and the Photo credits dialog</td></tr>
+<tr><td>Vercel Blob</td><td>Saved products JSON and uploaded photos</td><td><code>BLOB_READ_WRITE_TOKEN</code> env var (server only)</td></tr>
+<tr><td>Own API <code>/api/products</code>, <code>/api/upload</code></td><td>Read overrides; admin writes</td><td><code>ADMIN_USER</code>, <code>ADMIN_PASSWORD</code> env vars; optional <code>PRODUCTS_PATH</code></td></tr>
+<tr><td>Kolam design system (GitHub Pages)</td><td>M3 and iOS kits for the apps</td><td>Own library, no key</td></tr>
+<tr><td>Google Fonts</td><td>Lato and Noto Sans Tamil</td><td>Open font licences, no key</td></tr>
+</tbody></table>
+
+<h2 id="quality">Offline, performance, privacy and accessibility</h2>
+<ul>
+<li><strong>Offline:</strong> there is no service worker or web manifest, so the website needs a connection. The Android shell shows a bundled "needs an internet connection" page; the iOS shell shows a native offline screen.</li>
+<li><strong>Performance:</strong> no build step and no framework. Product art is SVG strings generated once per product and view, then cached. Images below the fold load lazily. The public products response is CDN-cached for about 30 seconds with stale-while-revalidate, so shoppers see admin changes within a minute. Blob reads add the upload time to the URL so each version gets its own cache key.</li>
+<li><strong>Privacy:</strong> no analytics and no accounts for shoppers. The checkout form never leaves the browser; only the first name goes into the URL of the thank-you screen. The cart is stored in the shopper's own browser.</li>
+<li><strong>Security:</strong> writes need Basic auth checked with a constant-time comparison and a delay on failure. Saved products are rebuilt from known fields only, and image URLs must be https or a local uploads path. The local server refuses env files, git, api source and package files.</li>
+<li><strong>Accessibility:</strong> skip link, labelled search with keyboard navigation of suggestions, <code>aria-live</code> cart count and toasts, focus moved to the main region on every route, spice level read as "Spice n of 3", alt text on every drawn packshot, and a reduced-motion rule that turns off animations.</li>
+</ul>
+
+<h2 id="deploy">Build and deploy</h2>
+<p>There is nothing to build. <code>vercel.json</code> sets no framework, an empty build command and the repo root as the output folder, and marks the HTML, JS and CSS files as <code>no-cache</code>. The Vercel project is not connected to git: a deploy is made by copying the folder with rsync (leaving out git, local data and env files) and running the Vercel CLI against that copy. Pushing to GitHub does not deploy. The Android APK and iOS app need no rebuild for store changes because they load the live site.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  Dev["Local folder<br>node server.mjs on 5310"] --> GH["GitHub repo, private<br>main branch"]
+  Dev --> RS["rsync copy<br>no git, data or env files"]
+  RS --> CLI["Vercel CLI deploy, prod"]
+  CLI --> V["Vercel static files<br>plus api functions"]
+  V --> Live["veyil-xi.vercel.app"]
+  Env["Env vars and Blob store<br>set in Vercel"] --> V
+  Live --> And["Android shell loads live site"]
+  Live --> Ios["iOS shell loads live site"]
+  And --> APK["APK on Portfolio release"]
+</pre><figcaption>GitHub holds the source only; the live site comes from the CLI deploy.</figcaption></figure>
+
+<h2 id="limits">Known limits and next steps</h2>
+<ul>
+<li>Checkout is a demo: no payment, no order record, no stock. A real store would need a payment provider, an orders table and stock levels.</li>
+<li>All saved products live in one JSON file that is read, changed and rewritten on each save, so two admins saving at the same moment could overwrite each other. Fine for one owner; a database would be needed for more.</li>
+<li>Basic auth with a single shared account; there are no roles, sessions or audit log.</li>
+<li>Uploaded photos are not deleted from Blob when a product is deleted or its photo is replaced.</li>
+<li>No offline support on the website (no service worker).</li>
+<li>Search is a simple substring score over name, Tamil name, blurb, type, dishes and ingredients; there is no fuzzy matching.</li>
+</ul>
+
+<footer>Written from the source code on 17 November 2026. Source: private repo (tgopinath/veyil).</footer>
+</main></body></html>

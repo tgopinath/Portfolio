@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Amazon Pulse architecture</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Rajdhani:wght@600;700&display=swap">
+<link rel="stylesheet" href="../_arch/arch.css">
+<script type="module" src="../_arch/arch.js"></script>
+</head>
+<body><main class="wrap">
+<div class="kicker">Architecture</div>
+<h1>Amazon Pulse</h1>
+<p class="lead">Amazon Pulse is a product-intelligence dashboard for sellers on Amazon India. It stores dated snapshots of product data (price, rating, reviews, Best Sellers Rank) from permitted sources only, and turns them into rankings, period comparisons, trend and opportunity scores, and GST-aware profit estimates. The main engineering idea is honesty about data: every number is labelled as verified sales, observed listing data, an estimate or an internal score; history comes only from snapshots actually captured; and demo data is synthetic, labelled, and kept out of production by the database itself.</p>
+<div class="glance">
+  <div><b>Platforms</b><span>Web (installable PWA), Android app, iOS app</span></div><div><b>Stack</b><span>Next.js 16 App Router, React 19, TypeScript, Tailwind 4, Recharts</span></div>
+  <div><b>Data</b><span>PostgreSQL on Neon via postgres.js; partitioned snapshots and a daily rollup view</span></div><div><b>Hosting</b><span>Vercel project thedal-pulse, deployed from the CLI; daily Vercel Cron</span></div>
+</div>
+<nav class="toc" aria-label="On this page"><a href="#system">System</a><a href="#flow">User flow</a><a href="#data">Data flow</a><a href="#modules">Modules</a><a href="#platforms">Platforms</a><a href="#sources">Data sources</a><a href="#quality">Offline, privacy, accessibility</a><a href="#deploy">Build &amp; deploy</a><a href="#limits">Limits &amp; next</a></nav>
+
+<h2 id="system">System architecture</h2>
+<p>It is one Next.js application. Pages are React Server Components that read data on the server and stream it in behind <code>&lt;Suspense&gt;</code>; charts and the watchlist are Client Components. All data access goes through one function, <code>getData()</code> in <code>src/lib/data/repository.ts</code>, which returns the same in-memory <code>Dataset</code> shape (products plus a per-product list of daily snapshots) in both modes:</p>
+<ul>
+<li><strong>Demo mode</strong> (<code>APP_MODE</code> unset or <code>demo</code>): a deterministic synthetic catalogue built in memory by <code>demo-generator.ts</code>. ASINs start with <code>B0DEMO</code>, brands are invented, and every screen shows a "Demo data" banner.</li>
+<li><strong>Production mode</strong> (<code>APP_MODE=production</code>): products plus one row per product per day from the <code>daily_product_rollups</code> materialised view in Postgres. Accounts are mandatory.</li>
+</ul>
+<p>The analytics engine in <code>src/lib/analytics/</code> is a set of pure functions over that dataset, so the same code serves demo data, Postgres data and test fixtures. Writes (CSV import, the daily collector, "Track a product") all go through one function, <code>ingest()</code>.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart TB
+  subgraph Client["Client"]
+    B["Browser or PWA"]
+    AA["Android app<br>Capacitor WebView"]
+    IA["iOS app<br>WKWebView"]
+  end
+  subgraph Next["Next.js 16 on Vercel"]
+    PX["proxy.ts<br>cookie check"]
+    RSC["Server Components<br>17 pages"]
+    SA["Server actions<br>auth, track, costs, settings"]
+    API["Route handlers<br>api ai, import, ingest, reports, watchlist"]
+    REPO["getData repository"]
+    ENG["Analytics engine<br>pure functions"]
+    ING["ingest pipeline"]
+  end
+  subgraph Store["State and storage"]
+    PG[("Postgres on Neon")]
+    LS["localStorage<br>amazon-pulse:v1"]
+    DEMO["Demo generator<br>in memory"]
+  end
+  subgraph Ext["External APIs"]
+    SP["Amazon Selling Partner API"]
+    AN["Anthropic API<br>Claude"]
+    KO["Kolam kits<br>GitHub Pages"]
+  end
+  B --> PX
+  AA --> PX
+  IA --> PX
+  PX --> RSC
+  PX --> API
+  RSC --> REPO
+  API --> REPO
+  REPO --> DEMO
+  REPO --> PG
+  REPO --> ENG
+  SA --> PG
+  SA --> ING
+  API --> ING
+  ING --> PG
+  ING --> SP
+  API --> AN
+  B -.-> LS
+  B -.-> KO
+</pre><figcaption>One Next.js app on Vercel. The repository picks demo or Postgres data; every write goes through ingest. Dotted lines are client-side only.</figcaption></figure>
+
+<h2 id="flow">Main user flow</h2>
+<p>The core job is "find a product worth selling, and check it would make money". In production a seller first signs up; in demo mode they land straight on the Overview.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  S([Open Amazon Pulse]) --> M{"Production mode?"}
+  M -- yes --> L{"Signed in?"}
+  L -- no --> LG["Sign up or log in"]
+  LG --> O
+  L -- yes --> O
+  M -- "no, demo" --> O["Overview<br>KPIs, demand, top products"]
+  O --> D{"Data yet?"}
+  D -- no --> I["Data Sources<br>import CSV history"]
+  D -- no --> T["Discover<br>track an ASIN or link"]
+  I --> O
+  T --> O
+  D -- yes --> TR["Trending Now<br>7 lenses"]
+  D -- yes --> OP["Opportunity Finder<br>score and class"]
+  TR --> PD["Product detail<br>history and score breakdown"]
+  OP --> PD
+  PD --> PC["Profit calculator<br>fees, GST, ITC"]
+  PC --> W["Add to watchlist<br>set alert"]
+  W --> R["Reports<br>CSV, Excel, print"]
+</pre><figcaption>From signing in to a saved, watched product with a profit estimate.</figcaption></figure>
+
+<h2 id="data">Data flow and state</h2>
+<p>A page request in production: the proxy only checks that a <code>pulse_session</code> cookie exists; the app layout's <code>AuthGate</code> then validates it against the database. <code>getData()</code> caches the loaded dataset per server instance and reloads it only when the day (in IST) changes or a newer ingestion run has finished.</p>
+<figure class="diagram"><pre class="mermaid">
+sequenceDiagram
+  participant U as Browser
+  participant P as proxy.ts
+  participant L as App layout
+  participant R as getData
+  participant DB as Postgres
+  participant E as Analytics
+  U->>P: GET /trending with cookie
+  P->>L: cookie present, continue
+  L->>DB: look up SHA-256 of token in sessions
+  DB-->>L: user row or nothing
+  L->>R: render page in Suspense
+  R->>DB: max finished_at of ingestion_runs
+  alt same day and same version
+    R-->>R: reuse cached Dataset
+  else changed
+    R->>DB: products and daily_product_rollups
+    DB-->>R: rows
+  end
+  R->>E: Dataset
+  E-->>U: streamed HTML with scores and charts
+</pre><figcaption>Key request: a signed-in page view in production mode.</figcaption></figure>
+
+<table><thead><tr><th>Where</th><th>What lives there</th></tr></thead><tbody>
+<tr><td><code>users</code>, <code>sessions</code>, <code>login_attempts</code></td><td>Accounts (scrypt hash), session token hashes with expiry, failed sign-ins for throttling</td></tr>
+<tr><td><code>products</code>, <code>categories</code></td><td>Tracked ASINs (unique per marketplace) and 9 seeded categories</td></tr>
+<tr><td><code>product_snapshots</code></td><td>Append-only observations, range-partitioned by month on <code>captured_at</code>; each row carries <code>data_source</code> and <code>source_confidence</code></td></tr>
+<tr><td><code>daily_product_rollups</code></td><td>Materialised view, one row per product per day; excludes <code>data_source = 'demo'</code>; refreshed concurrently after each ingest</td></tr>
+<tr><td><code>ingestion_runs</code></td><td>Every collection or import job with status, counts and error, used for freshness and the run log</td></tr>
+<tr><td><code>watchlists</code>, <code>watchlist_products</code>, <code>alerts</code></td><td>Account-backed watchlist, collections and threshold alerts</td></tr>
+<tr><td><code>cost_profiles</code></td><td>Profit-calculator inputs saved per user and product, including fee and GST overrides</td></tr>
+<tr><td><code>user_reports</code></td><td>Report history with the resolved date range, for re-download</td></tr>
+<tr><td><code>localStorage amazon-pulse:v1</code></td><td>Watchlist, collections and alerts in demo mode or when signed out; the comparison tray (up to 5 products) always</td></tr>
+<tr><td><code>pulse_session</code> cookie</td><td>Random 32-byte session token; httpOnly, SameSite=Lax, Secure in production, 30 days</td></tr>
+<tr><td>Server memory</td><td>The cached <code>Dataset</code>, and the per-instance AI rate limiter</td></tr>
+<tr><td>Service worker cache <code>pulse-v1</code></td><td>Hashed static assets, icons and the offline page</td></tr>
+</tbody></table>
+
+<h3>CSV import pipeline</h3>
+<p>Historical data comes in as CSV on the Data Sources page. The same pure validator runs for the preview and for the import, so what you preview is exactly what is written. Rows are rejected rather than guessed: no valid date or ASIN, a future date, or an out-of-range number drops the row with a line-numbered error. The daily cron and "Track a product" feed the same <code>ingest()</code> function.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  U["Upload CSV<br>max 4 MB"] --> AP["POST api import<br>signed-in user"]
+  AP --> PA["parseCsv<br>RFC 4180, BOM, CRLF"]
+  PA --> VA["validateCsv<br>header aliases, dates, ASIN, ranges"]
+  VA --> MD{"mode"}
+  MD -- preview --> PV["Summary, errors, warnings"]
+  MD -- import --> RUN["ingestion_runs row<br>status running"]
+  CR["Vercel Cron daily<br>api ingest"] --> SPC["SP-API collector"]
+  SPC --> RUN
+  RUN --> TX["One transaction"]
+  TX --> UP["Upsert products"]
+  UP --> PT["ensure_snapshot_partition<br>per month"]
+  PT --> SN["Upsert snapshots<br>demand index from BSR"]
+  SN --> RF["Refresh daily_product_rollups"]
+  RF --> OK["Run marked succeeded"]
+  OK --> SC["Next page view reloads<br>Dataset and scores"]
+</pre><figcaption>CSV and scheduled collection share one write path. On error the run is marked failed and the transaction rolls back.</figcaption></figure>
+<p>Details from the code: headers are normalised and mapped through aliases (for example <code>bsr</code>, <code>sales_rank</code> and <code>best_sellers_rank</code> all map to one field; <code>mrp</code> to <code>list_price</code>). Dates accept <code>YYYY-MM-DD</code>, ISO timestamps and Indian day-first <code>DD/MM/YYYY</code>. Duplicates of the same ASIN and day keep the later row. Limits are 4 MB and 100,000 rows per file. Snapshots are stored at noon IST of the given date; a re-import fills missing fields with <code>COALESCE</code> rather than overwriting known values with nulls.</p>
+
+<h3>Scoring</h3>
+<p>All scores are computed in <code>src/lib/analytics/</code> and shown with every input, so a seller can see why a product scored as it did.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  BSR["Best Sellers Rank"] --> DI["Demand index 0 to 100<br>100 x 1 - log10 BSR over log10 500000"]
+  subgraph TS["Trend score, last 14 days vs prior 14"]
+    T1["BSR movement 40%"]
+    T2["Demand change 25%"]
+    T3["Review growth 20%"]
+    T4["Price movement 15%"]
+  end
+  subgraph OS["Opportunity score, last 30 days"]
+    O1["Demand 25%"]
+    O2["Competition 20%"]
+    O3["Margin potential 20%"]
+    O4["Price band 10%"]
+    O5["Return risk 10%"]
+    O6["Rating gap 10%"]
+    O7["Demand stability 5%"]
+  end
+  DI --> T2
+  DI --> O1
+  PF["Profit model<br>category fees and GST"] --> O3
+  TS --> TSV["Weighted sum, 50 is neutral"]
+  OS --> CL{"Score"}
+  CL -- "70 or more" --> H["High"]
+  CL -- "55 to 69" --> MED["Medium"]
+  CL -- "below 55" --> LOW["Low"]
+</pre><figcaption>Each signal is mapped to 0 to 100 by a bounded transform, then weighted.</figcaption></figure>
+<ul>
+<li><strong>Demand index</strong> (<code>demand.ts</code>): <code>100 × (1 − log10(BSR) / log10(500,000))</code>, clamped to 0–100. It is relative popularity, not units sold, and the UI and AI prompt say so.</li>
+<li><strong>Trend score</strong> (<code>engine.ts trendScore</code>): needs at least a third of each window to have snapshots, otherwise it reports "insufficient" instead of a number. BSR uses a log ratio of mean ranks, reviews a log2 ratio of reviews gained, and a price drop counts as a mild positive.</li>
+<li><strong>Opportunity score</strong> (<code>engine.ts opportunity</code>): needs at least 10 days of snapshots in the last 30. Margin potential runs the real profit model with a category's typical cost ratio, referral fee and GST rate. The explanation names the two strongest signals and the weakest factor.</li>
+<li><strong>Trending lenses</strong> (<code>trending.ts</code>): today, this week, this month, fastest growing (30-day BSR gain), seasonal (same weeks last year), newly popular (first seen in 120 days), consistently popular (in the daily top 25 on 60% or more of covered days in 180).</li>
+</ul>
+
+<h3>Profit calculator</h3>
+<p><code>profit.ts calculateProfit</code> models one unit sold on Amazon.in. The selling price includes GST, so net revenue is <code>price ÷ (1 + GST rate)</code>. The referral fee is taken on the GST-inclusive price, plus a closing fee, plus 18% GST on those fees. If the seller claims input tax credit, purchase GST and fee GST are recoverable and are not costs; without ITC both are. TCS (0.5%) and TDS under Sec. 194-O (0.1%) are shown as cash withheld, not expenses. It also returns gross profit, net profit, margin and a break-even purchase cost. Signed-in users' inputs are saved per product in <code>cost_profiles</code> by a server action.</p>
+
+<h3>Authentication</h3>
+<p>Accounts are hand-built, with no auth library or OAuth. Passwords are hashed with Node's <code>scrypt</code> (N=32768, r=8, p=1, 16-byte salt, 64-byte key) and compared with <code>timingSafeEqual</code>; an unknown email is checked against a dummy hash so it takes as long as a wrong password. Sign-in is throttled to 5 failures per email and 30 per IP in 15 minutes. The cookie is first-party and httpOnly, which is why the same login works in a browser and in both app WebViews.</p>
+<figure class="diagram"><pre class="mermaid">
+sequenceDiagram
+  participant U as User
+  participant F as Auth form
+  participant A as Server action
+  participant DB as Postgres
+  participant P as proxy.ts
+  participant G as AuthGate
+  U->>F: email and password
+  F->>A: signUp or signIn
+  alt sign up
+    A->>A: validate, min 10 chars, scrypt hash
+    A->>DB: insert user and default watchlist
+  else sign in
+    A->>DB: count failures in last 15 min
+    A->>DB: fetch password_hash
+    A->>A: scrypt verify, timing safe
+    A->>DB: log failure or clear attempts
+  end
+  A->>DB: insert SHA-256 of new token, 30 days
+  A-->>U: Set-Cookie pulse_session httpOnly, redirect
+  U->>P: GET protected page
+  P->>G: cookie exists
+  G->>DB: session hash valid and not expired
+  DB-->>G: user
+  G-->>U: page renders, else redirect to login
+</pre><figcaption>Only a hash of the session token is stored, so a database leak does not expose live sessions.</figcaption></figure>
+<p>API routes without a cookie get a JSON 401 from the proxy; route handlers check the session again themselves. Changing the password deletes all of the user's sessions and starts a fresh one. Deleting the account (type DELETE and the password) cascades to sessions, watchlists, alerts, saved costs and report history; shared product data stays. Post-login redirects only accept same-site relative paths.</p>
+
+<h2 id="modules">Key modules</h2>
+<table><thead><tr><th>File / module</th><th>Responsibility</th></tr></thead><tbody>
+<tr><td><code>src/app/(app)/*</code></td><td>17 App Router pages including Overview, Products, Product detail, History, Trending, Categories, Compare, Opportunities, Watchlist, Reports, AI, Data Sources, Discover, Settings, Profile</td></tr>
+<tr><td><code>src/app/(auth)/actions.ts</code></td><td>Sign up, sign in with throttling, sign out (server actions)</td></tr>
+<tr><td><code>src/proxy.ts</code></td><td>Next 16 proxy: optimistic cookie check in production; redirects to <code>/login?next=</code> or returns 401 for APIs</td></tr>
+<tr><td><code>src/lib/auth/</code></td><td><code>password.ts</code> scrypt hashing; <code>session.ts</code> cookie, session rows, <code>getCurrentUser</code></td></tr>
+<tr><td><code>src/lib/db.ts</code></td><td>Shared <code>postgres</code> (postgres.js) pool; disables prepared statements on Neon <code>-pooler</code> URLs; parses NUMERIC to numbers</td></tr>
+<tr><td><code>src/lib/data/repository.ts</code></td><td><code>getData()</code>: demo or Postgres dataset, cached by day and data version</td></tr>
+<tr><td><code>src/lib/data/ingest.ts</code></td><td>The one write path: run log, product upsert, partitions, snapshot upsert, rollup refresh</td></tr>
+<tr><td><code>src/lib/data/demo-generator.ts</code></td><td>Seeded synthetic history from 2025-03-01 with sale events, festival peaks and a simulated 4-day outage</td></tr>
+<tr><td><code>src/lib/csv.ts</code></td><td>CSV parser, validator and template</td></tr>
+<tr><td><code>src/lib/analytics/</code></td><td><code>engine.ts</code> periods, rankings, coverage, trend, seasonality, opportunity; <code>trending.ts</code>, <code>profit.ts</code>, <code>overview.ts</code>, <code>explorer.ts</code>, <code>narrative.ts</code></td></tr>
+<tr><td><code>src/lib/providers/</code></td><td>Provider registry and status; <code>sp-api.ts</code> Login with Amazon, Sales and Traffic report, Catalog Items, Product Pricing, catalog search</td></tr>
+<tr><td><code>src/lib/ai/</code></td><td><code>tools.ts</code> 7 tools over the analytics engine; <code>assistant.ts</code> Claude tool runner with a Zod answer schema</td></tr>
+<tr><td><code>src/lib/client-store.ts</code></td><td>Client watchlist store: localStorage, or optimistic updates synced to <code>/api/watchlist</code> when signed in</td></tr>
+<tr><td><code>src/lib/reports.ts</code>, <code>reports-xlsx.ts</code></td><td>Report building, CSV and Excel (ExcelJS) export; DEMO in file names for demo data</td></tr>
+<tr><td><code>src/components/shell/native-shell.tsx</code></td><td>Switches on Material 3 bars in the Android app or HIG bars in the iOS app; null in browsers</td></tr>
+<tr><td><code>db/migrations/</code>, <code>scripts/migrate.mts</code></td><td>Plain SQL schema, applied in order in transactions and tracked in <code>schema_migrations</code></td></tr>
+</tbody></table>
+
+<h2 id="platforms">Platforms</h2>
+<ul>
+<li><strong>Web and PWA.</strong> Responsive shell: sidebar on desktop, 5-tab bottom bar on mobile. Web manifest from <code>src/app/manifest.ts</code> with icons and shortcuts, and a hand-written service worker. The product uses its own light design (blue accent, Geist type) and is light-only: the root sets <code>data-theme="light"</code>.</li>
+<li><strong>Android.</strong> A remote Capacitor shell in <code>android-wrappers/pulse</code> (<code>com.gopinath.pulse</code>) whose <code>server.url</code> loads <code>https://thedal-pulse.vercel.app</code> and appends <code>AmazonPulse-Android</code> to the user agent. <code>MainActivity</code> is a plain <code>BridgeActivity</code>. Inside it, the Kolam M3 kit tags <code>html.k-android</code> and <code>native-shell.tsx</code> sets up a Material 3 top app bar, navigation bar (Home, Discover, Trends, Watchlist, More) and Back; <code>public/native.css</code> maps the product's tokens to M3 colour roles and shapes. The APK is on the Paadal release <code>pulse-v1.0.0</code>.</li>
+<li><strong>iOS.</strong> A SwiftUI app in the <code>tgopinath/Pulse-iOS</code> repo: a <code>WKWebView</code> on the live site with the user-agent token <code>AmazonPulse-iOS</code>, an injected <code>window.KolamShell</code>, edge-swipe back, haptics from the page, outside links in Safari's viewer and a native offline screen. The Kolam iOS kit tags <code>html.k-ios</code> and gives large titles, a tab bar and back with a centred title. Both apps stay light.</li>
+</ul>
+<p>The two kits are loaded as plain scripts from the Kolam design system on GitHub Pages in the root layout, so they can tag <code>&lt;html&gt;</code> before first paint. In a normal browser neither turns on and the website keeps its own header, sidebar and bottom bar.</p>
+
+<h2 id="sources">Data sources and APIs</h2>
+<table><thead><tr><th>Source</th><th>Used for</th><th>Licence / key</th></tr></thead><tbody>
+<tr><td>Amazon Selling Partner API</td><td>Daily: yesterday's verified units from the Sales and Traffic report; title, brand, category, image and BSR from Catalog Items; price from Product Pricing. Also keyword search and "Track a product" on Discover</td><td>Seller's own account. <code>SPAPI_LWA_CLIENT_ID</code>, <code>SPAPI_LWA_CLIENT_SECRET</code>, <code>SPAPI_REFRESH_TOKEN</code>; optional <code>SPAPI_MARKETPLACE_ID</code>, <code>SPAPI_ENDPOINT</code>, <code>SPAPI_MAX_ASINS</code> (default 40)</td></tr>
+<tr><td>CSV import</td><td>User-uploaded history</td><td>None</td></tr>
+<tr><td>Product Advertising API 5.0</td><td>Listed in the provider registry; adapter not implemented</td><td><code>PAAPI_ACCESS_KEY</code>, <code>PAAPI_SECRET_KEY</code>, <code>PAAPI_PARTNER_TAG</code>, <code>PAAPI_HOST</code></td></tr>
+<tr><td>Licensed research API</td><td>Listed in the provider registry; adapter not implemented</td><td><code>RESEARCH_API_PROVIDER</code>, <code>RESEARCH_API_KEY</code></td></tr>
+<tr><td>Anthropic API</td><td>Amazon Pulse AI: model <code>claude-opus-5-5</code> via <code>@anthropic-ai/sdk</code> tool runner, up to 8 tool iterations, medium effort, structured JSON answer (summary, metrics, products, period, freshness, limitations)</td><td><code>ANTHROPIC_API_KEY</code>; <code>AI_QUESTIONS_PER_HOUR</code> (default 30)</td></tr>
+<tr><td>Postgres on Neon</td><td>All production data</td><td><code>DATABASE_URL</code> (pooled), <code>DATABASE_URL_UNPOOLED</code> (migrations), <code>DATABASE_POOL_MAX</code></td></tr>
+<tr><td>Vercel Cron</td><td>Calls <code>/api/ingest</code> daily at 01:17 UTC (06:47 IST)</td><td><code>CRON_SECRET</code> as a Bearer token, compared in constant time</td></tr>
+<tr><td>Kolam design system</td><td>M3 and iOS kits for the apps</td><td>Gopinath's own, public</td></tr>
+</tbody></table>
+<p>The AI never uses outside knowledge: its system prompt tells it to state only figures returned by its 7 tools (period ranking, product search, trending, category performance, product detail, compare, opportunities), to say "demo data" when the data is synthetic, and to call the demand index an estimate. Answers are checked against the Zod schema before they are shown. There is no scraping of Amazon pages anywhere in the code.</p>
+
+<h2 id="quality">Offline, performance, privacy and accessibility</h2>
+<ul>
+<li><strong>Offline.</strong> The service worker serves <code>/_next/static/</code> and icons cache-first and pages network-first; when offline, navigations get <code>offline.html</code>. Analytics are never served stale. The iOS shell shows its own "You're offline" screen with Try Again.</li>
+<li><strong>Performance.</strong> <code>cacheComponents</code> and partial prefetching are on; every data view streams behind a skeleton. The analytics engine runs in memory over daily rollups and reloads only when data changes, which the code notes suits a few thousand products.</li>
+<li><strong>Privacy and security.</strong> Credentials are read only on the server; the Data Sources page shows whether each variable is set, never its value. Session tokens are stored hashed. Every watchlist statement is scoped to the signed-in user. The AI route limits questions to 500 characters and a per-user hourly quota.</li>
+<li><strong>Data honesty.</strong> Period reports read only snapshots inside the period, state coverage ("18 of 31 days"), and show "Historical data not available" when there are none. Demo rows are excluded from the production rollup view.</li>
+<li><strong>Accessibility.</strong> A skip link to <code>#main</code>, a <code>role="note"</code> demo banner, labelled loading states in the iOS shell. The repo's own design notes target WCAG AA contrast and 44 px touch targets; that was not measured for this page.</li>
+</ul>
+
+<h2 id="deploy">Build and deploy</h2>
+<p><code>npm run build</code> first runs <code>scripts/migrate.mts --if-configured</code>, which applies pending SQL migrations over the direct (unpooled) connection, or skips when no database is set, then <code>next build</code>. The Vercel project is not connected to git: production is deployed with the Vercel CLI from a git-free copy of the <code>amazon-pulse</code> folder, so pushing to GitHub does not deploy. Tests use <code>node:test</code> via <code>tsx</code>: 29 unit tests across analytics, CSV, AI tools and SP-API, plus 5 database integration tests run against a disposable database.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  DEV["Local folder<br>Paadal amazon-pulse"] --> CK["lint, typecheck,<br>npm test"]
+  CK --> GH["GitHub tgopinath Paadal<br>feature amazon-pulse-phase1"]
+  DEV --> CP["Git-free copy<br>with .vercel project link"]
+  CP --> CLI["vercel deploy --prod"]
+  CLI --> BLD["Vercel build<br>migrate then next build"]
+  BLD --> NEON[("Neon Postgres")]
+  BLD --> LIVE["thedal-pulse.vercel.app"]
+  LIVE --> CRON["Vercel Cron daily<br>api ingest"]
+  LIVE --> AND["Android shell loads live site<br>APK on release pulse-v1.0.0"]
+  LIVE --> IOS["iOS shell loads live site<br>repo Pulse-iOS"]
+</pre><figcaption>GitHub holds the source; the CLI deploy is what reaches production. Both app shells pick up web changes without a new build.</figcaption></figure>
+
+<h2 id="limits">Known limits and next steps</h2>
+<ul>
+<li>PA-API and licensed research adapters are registered but not implemented; the cron skips them.</li>
+<li>Alerts are evaluated daily and record <code>last_triggered_at</code>, but nothing is delivered by email or push yet.</li>
+<li>The AI rate limiter is in memory per server instance, so it is not shared across instances.</li>
+<li>The in-memory analytics engine will need to move into SQL over the same rollup view for large catalogues.</li>
+<li>Referral and closing fee tables are editable estimates that sellers must check against Amazon's current fee schedule.</li>
+<li>SP-API pricing is capped at <code>SPAPI_MAX_ASINS</code> per run because of Amazon's rate limits.</li>
+<li>Not verified from code: which <code>APP_MODE</code> and which optional credentials are set on the live deployment. The registry says the live site requires sign-up, which matches production mode.</li>
+</ul>
+
+<footer>Written from the source code on 17 November 2026. Source: <a href="https://github.com/tgopinath/Paadal/tree/feature/amazon-pulse-phase1/amazon-pulse">github.com/tgopinath/Paadal</a> (amazon-pulse/, branch feature/amazon-pulse-phase1); iOS shell: github.com/tgopinath/Pulse-iOS</footer>
+</main></body></html>

@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Money Master architecture</title>
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Rajdhani:wght@600;700&display=swap">
+<link rel="stylesheet" href="../_arch/arch.css">
+<script type="module" src="../_arch/arch.js"></script>
+<style>.tscroll{overflow-x:auto}@media (max-width:640px){td code{overflow-wrap:anywhere}}</style>
+</head>
+<body><main class="wrap">
+<div class="kicker">Architecture</div>
+<h1>Money Master</h1>
+<p class="lead">Money Master teaches children Indian money. They drag or tap real Reserve Bank of India specimen notes and coins, drawn at their true relative sizes, onto a table, count them pile by pile, and watch the same amount rebuilt in the fewest pieces. It is a single-page React app with no server: all the maths lives in two small, tested TypeScript modules (<code>currency.ts</code> and <code>challenges.ts</code>), and the same build runs in the browser, inside a bundled Android app and inside an iPhone shell, each with its own native look.</p>
+<div class="glance">
+  <div><b>Platforms</b><span>Web, Android (Capacitor, bundled), iPhone (SwiftUI WKWebView shell)</span></div><div><b>Stack</b><span>Vite 8, React 19, TypeScript, Tailwind CSS 4, Motion, Capacitor 8</span></div>
+  <div><b>Data</b><span>No backend. Nine bundled currency images; three localStorage keys</span></div><div><b>Hosting</b><span>Vercel (money-master-wine.vercel.app); APK on a GitHub Release</span></div>
+</div>
+<nav class="toc" aria-label="On this page"><a href="#system">System</a><a href="#flow">User flow</a><a href="#data">Data flow</a><a href="#modules">Modules</a><a href="#platforms">Platforms</a><a href="#sources">Data sources</a><a href="#quality">Offline, privacy, accessibility</a><a href="#deploy">Build &amp; deploy</a><a href="#limits">Limits &amp; next</a></nav>
+
+<h2 id="system">System architecture</h2>
+<p>Everything happens in the client. <code>App.tsx</code> owns the money on the table (a reducer with undo history), the challenge state and the sound setting, and lays out three panels: the <b>Money Bank</b> (all nine denominations), <b>My Money</b> (the table, plus a "Count my money" strip) and <b>Make Bigger Money</b> (the converter). A pointer-event drag layer sits around all three.</p>
+<p>The app never calls an API. Currency photos ship in <code>public/currency/</code>. Speech uses the browser's <code>speechSynthesis</code> on the web and the native speech engine through the Capacitor text-to-speech plugin inside the apps. Sound effects are generated live with the Web Audio API, so there are no audio files.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  subgraph UI["Client: React 19 app"]
+    APP["App.tsx<br>layout and wiring"]
+    BANK["MoneyBank"]
+    TABLE["MyMoney table"]
+    CONV["Converter"]
+    DRAG["DragProvider<br>pointer events"]
+  end
+  subgraph LOGIC["Logic and state"]
+    MON["useMoney reducer<br>items and undo"]
+    CH["useChallenges"]
+    LIB["currency.ts<br>challenges.ts"]
+    LS[("localStorage<br>3 keys")]
+  end
+  subgraph DEV["Device services"]
+    TTS["Speech<br>speechSynthesis or native TTS"]
+    WA["Web Audio tones"]
+  end
+  subgraph SHELL["Native shells"]
+    AND["Android app<br>bundled dist, M3 look"]
+    IOS["MoneyMaster-iOS<br>WKWebView, HIG look"]
+  end
+  subgraph HOST["Hosting"]
+    VER["Vercel static site"]
+  end
+  DRAG --> APP
+  BANK --> DRAG
+  TABLE --> DRAG
+  APP --> MON
+  APP --> CH
+  CH --> LIB
+  CONV --> LIB
+  CH --> LS
+  APP --> LS
+  APP --> TTS
+  APP --> WA
+  VER --> IOS
+  VER -->|"browser"| APP
+  AND -->|"ships the same build"| APP
+</pre><figcaption>One React build. The Android app carries its own copy of it; the iPhone shell and browsers load it from Vercel.</figcaption></figure>
+
+<h2 id="flow">Main user flow</h2>
+<p>The core job is "make an amount and understand it". A child adds money, hears the running total, sees each pile counted, and sees the same money joined into bigger notes. Challenge mode adds a goal on top of the same table.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  S(["Open Money Master"]) --> B["Money Bank<br>nine notes and coins"]
+  B -->|"tap or drag"| T["Piece lands on the table"]
+  T --> V["Hear the piece and the new total"]
+  V --> C["Count my money<br>count x value per pile"]
+  C --> G["Make Bigger Money<br>same total in fewest pieces"]
+  G --> W["Browse other ways to make it"]
+  T --> Q{"Challenge mode on?"}
+  Q -->|"no"| B
+  Q -->|"yes"| E["Challenge checks the table"]
+  E -->|"not yet"| H["Hint, for example 15 more to go"]
+  H --> B
+  E -->|"solved"| K["Celebration and a star"]
+  K --> N["Next challenge, table cleared"]
+  N --> B
+</pre><figcaption>Every change to the table is re-evaluated by the current challenge, so feedback is instant.</figcaption></figure>
+
+<h2 id="data">Data flow and state</h2>
+<p>A drop is the most important event in the app. The drag layer moves a "ghost" image with the finger without re-rendering React, and only reports once, on release, with the drop target and the position in percent of the table.</p>
+<figure class="diagram"><pre class="mermaid">
+sequenceDiagram
+  participant K as Child
+  participant D as DragProvider
+  participant A as App.tsx
+  participant M as useMoney
+  participant C as useChallenges
+  participant S as Speech and sound
+  K->>D: press a 50 rupee note in the bank
+  D->>D: start drag after 6 px, ghost follows finger
+  K->>D: release over the table
+  D->>A: onDrop with target table and x, y in percent
+  A->>M: add 50 at x, y
+  M-->>A: new items, old items pushed to undo history
+  A->>S: note sound, then speak the new total
+  A->>C: new list of values
+  C->>C: challenge.evaluate on the values
+  C-->>A: status message, or done
+  A-->>K: table, count strip, converter and hint re-render
+</pre><figcaption>A short press without movement is treated as a tap: in the bank it adds the piece, on the table it reads the piece aloud.</figcaption></figure>
+<div class="tscroll"><table><thead><tr><th>State</th><th>Where it lives</th><th>Kept after reload?</th></tr></thead><tbody>
+<tr><td>Money on the table</td><td><code>useMoney</code> reducer: items with id, value, x, y, tilt, plus up to 80 undo steps</td><td>No</td></tr>
+<tr><td>Sound on or off</td><td>localStorage <code>money-master:muted</code></td><td>Yes</td></tr>
+<tr><td>Current challenge number</td><td>localStorage <code>money-master:level</code></td><td>Yes</td></tr>
+<tr><td>Stars earned</td><td>localStorage <code>money-master:stars</code> (list of challenge ids)</td><td>Yes</td></tr>
+<tr><td>Challenge mode, "first way" memory, celebration</td><td>React state in <code>useChallenges</code></td><td>No</td></tr>
+<tr><td>Android or iPhone tab</td><td>URL hash <code>#/</code>, <code>#/challenges</code>, <code>#/change</code></td><td>In the URL</td></tr>
+</tbody></table></div>
+<p><code>useStoredState</code> wraps every localStorage read and write in try/catch, so the game keeps working in memory when storage is blocked.</p>
+
+<h3>The money maths</h3>
+<p>Indian denominations (1, 2, 5, 10, 20, 50, 100, 200, 500) form a canonical coin system, so a greedy pass gives the true fewest pieces for the full set. When a challenge removes denominations, greedy can fail (60 from only 20s and 50s), so <code>fewestPieces</code> uses dynamic programming. "Other ways" are built by capping the biggest allowed piece, breaking one big piece into smaller money, and single-denomination ways, then each is checked to add up exactly.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  T["Total on the table"] --> G["greedyChange<br>fewest pieces, all nine"]
+  T --> L["For each top denomination"]
+  L --> F["fewestPieces<br>dynamic programming"]
+  F --> B["Also break one top piece<br>into smaller money"]
+  T --> U["Single denomination ways<br>if total divides evenly"]
+  F --> P["Candidates"]
+  B --> P
+  U --> P
+  P --> X{"Adds up exactly,<br>new, 20 pieces or fewer?"}
+  X -->|"yes"| O["Sorted by piece count<br>up to 6 ways"]
+  X -->|"no"| Z["Dropped"]
+</pre><figcaption><code>alternativeCombinations</code> in <code>src/lib/currency.ts</code>.</figcaption></figure>
+
+<h3>Endless challenges</h3>
+<p>The first eight challenges are written by hand. After that, <code>challengeAt(index)</code> generates one from eight kinds (any amount, fewest pieces, only one denomination, exactly N pieces, coins only, without a denomination, notes and coins together, two different ways). Each round of eight uses every kind once in a seeded shuffle, and target amounts grow with the level: round tens first, then fives, then any amount, up to 2,000. The generator is seeded by the level number, so a level is always the same challenge, and a generated challenge whose title matches a handmade one is re-rolled. Each challenge carries worked answers that the tests use to prove it can be solved.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart LR
+  I["Level index"] --> Q{"Below 8?"}
+  Q -->|"yes"| H["Handmade challenge"]
+  Q -->|"no"| R["Round = level div 8<br>seeded shuffle of 8 kinds"]
+  R --> K["Kind for this slot"]
+  K --> A["Seeded amount<br>grows with level"]
+  A --> C["Challenge with evaluate<br>and worked answers"]
+  C --> D{"Same title as a<br>handmade one?"}
+  D -->|"yes"| A
+  D -->|"no"| M["Cached and shown"]
+</pre></figure>
+
+<h2 id="modules">Key modules</h2>
+<div class="tscroll"><table><thead><tr><th>File / module</th><th>Responsibility</th></tr></thead><tbody>
+<tr><td><code>src/App.tsx</code></td><td>Wires state, drag drops, sound and speech; three-panel layout; native tab and app-bar sync; Ctrl or Cmd+Z undo</td></tr>
+<tr><td><code>src/state/useMoney.ts</code></td><td>Reducer for table items with an 80-step undo history; add, move, remove, tidy (piles in a grid), reset</td></tr>
+<tr><td><code>src/state/useChallenges.ts</code></td><td>Current challenge, live evaluation, stars, celebration once per success</td></tr>
+<tr><td><code>src/lib/currency.ts</code></td><td>Denominations with real sizes in mm; grouping, greedy change, fewest pieces (DP), alternative ways</td></tr>
+<tr><td><code>src/lib/challenges.ts</code></td><td>Eight challenge types, eight handmade challenges, seeded endless generator</td></tr>
+<tr><td><code>src/drag/DragProvider.tsx</code></td><td>One pointer-event path for mouse, touch and pen; ghost piece in a portal; tap vs drag</td></tr>
+<tr><td><code>src/components/money/Money.tsx</code></td><td>Draws a note or coin at pixels-per-mm for five sizes; coins enlarged 2.3 times for small fingers</td></tr>
+<tr><td><code>src/components/Converter.tsx</code></td><td>"Make Bigger Money": your piles, equals sign, fewest pieces, carousel of other ways, Gullu tips</td></tr>
+<tr><td><code>src/components/MyMoney.tsx</code></td><td>The table mat, removable pieces, "Count my money" per-pile sums</td></tr>
+<tr><td><code>src/lib/sound.ts</code></td><td>Web Audio tones; speech via native TTS in apps or speechSynthesis in browsers, Indian English first</td></tr>
+<tr><td><code>src/lib/m3.ts</code></td><td>Detects the Android or iPhone app and sets up the Kolam M3 or Kolam iOS kit: titles, tabs, mute action, Back</td></tr>
+<tr><td><code>src/lib/*.test.ts</code></td><td>Vitest tests for the currency maths and for every challenge being solvable</td></tr>
+</tbody></table></div>
+
+<h2 id="platforms">Platforms</h2>
+<h3>Web</h3>
+<p>In a browser the app keeps its own playful look (Baloo 2 font, saffron, peach and lilac panels), not the Kolam design system. On wide screens all three panels sit side by side; on phones they stack. It is light only.</p>
+<h3>Android: bundled Capacitor app</h3>
+<p>The Android project lives in the app repo (<code>android/</code>, app id <code>com.gopinath.moneymaster</code>, min SDK 24, target SDK 36). It is a <b>bundled</b> shell: <code>npx cap sync android</code> copies the Vite <code>dist/</code> build into the APK, so the game itself runs without a network. Inside the app the shared Kolam M3 kit (<code>public/m3/</code>) adds <code>html.k-android</code> and a Material 3 app bar and navigation bar with three destinations: Play, Challenges and Bigger money. Hardware Back closes the celebration first. The page hides its own header and shows one destination's panels at a time on phones.</p>
+<h3>iPhone: SwiftUI shell</h3>
+<p><code>MoneyMaster-iOS</code> is a separate public repo: a SwiftUI app (iOS 17+) with one <code>WKWebView</code> that loads the live site. It adds <code>MoneyMaster-iOS</code> and <code>Kolam-iOS</code> to the user agent, which lets the local Kolam iOS kit (<code>public/ios/</code>) switch on <code>html.k-ios</code>: large titles, a tab bar with a star badge for finished challenges, and sound in the navigation bar. The shell also bridges haptics, opens outside links in Safari's viewer, and shows an offline screen with Try Again.</p>
+<div class="note">The app repo also contains an older Capacitor iOS project in <code>ios/</code>. It uses the same bundle id, <code>com.gopinath.moneymaster</code>, as the <code>MoneyMaster-iOS</code> shell, so only one of them can be installed on a device at a time. The shell is the current iPhone app.</div>
+
+<h2 id="sources">Data sources and APIs</h2>
+<div class="tscroll"><table><thead><tr><th>Source</th><th>Used for</th><th>Licence / key</th></tr></thead><tbody>
+<tr><td>Wikimedia Commons, RBI specimen notes</td><td>Six note images, 10 to 500</td><td>GODL-India, no key</td></tr>
+<tr><td>Wikimedia Commons, 2019 coins</td><td>Three coin images, 1, 2 and 5</td><td>GODL-India and CC0, no key</td></tr>
+<tr><td>RBI note and coin dimensions</td><td>Real sizes in <code>currency.ts</code></td><td>Typed in by hand</td></tr>
+<tr><td>Web Speech API or Capacitor TTS</td><td>Reading amounts and panels aloud</td><td>On-device, no key</td></tr>
+<tr><td>Google Fonts</td><td>Baloo 2 typeface</td><td>OFL, no key</td></tr>
+</tbody></table></div>
+<p>Credits for each image are in <code>public/currency/CREDITS.md</code> and summed up in the app footer.</p>
+
+<h2 id="quality">Offline, performance, privacy and accessibility</h2>
+<ul>
+<li><b>Offline:</b> the Android app ships its files and works without a network (the Baloo 2 web font falls back to a system font). The website has no service worker or web manifest, so it needs a connection. The iPhone shell loads the live site and shows an offline screen when it cannot.</li>
+<li><b>Performance:</b> all nine currency images are preloaded on start; drag movement updates a CSS transform directly instead of re-rendering React; generated challenges are cached by level.</li>
+<li><b>Privacy:</b> no accounts, no analytics and no network calls from the app code. Only the sound setting, level and stars are stored, on the device.</li>
+<li><b>Accessibility:</b> bank pieces are focusable buttons with labels such as "Add Fifty Rupees" and work from the keyboard; table pieces have remove buttons; every panel title has a read-aloud button; the celebration is a labelled modal dialog; animations are cut short under <code>prefers-reduced-motion</code>.</li>
+</ul>
+
+<h2 id="deploy">Build and deploy</h2>
+<p><code>npm run build</code> type-checks with <code>tsc --noEmit</code> and builds with Vite into <code>dist/</code>. There is no <code>vercel.json</code>; Vercel serves <code>dist/</code> as a static site. The folder is linked to the Vercel project <code>money-master</code>; GitHub shows no deployment records for the repo, so the site appears to be deployed with the Vercel CLI rather than by a git push (not verified beyond that).</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  SRC["src and public"] --> T["npm test<br>Vitest"]
+  SRC --> B["npm run build<br>tsc and Vite"]
+  B --> D["dist folder"]
+  D --> V["Vercel project money-master"]
+  V --> W["money-master-wine.vercel.app"]
+  W --> I["MoneyMaster-iOS shell<br>xcodebuild"]
+  D --> S["npx cap sync android"]
+  S --> G["gradlew assembleDebug<br>Google Maven mirror"]
+  G --> A["money-master.apk"]
+  A --> R["GitHub Release on the<br>Portfolio repo"]
+</pre><figcaption>The APK is a debug-signed build, hosted as a release asset (tag <code>money-master-v1.0.0</code>) on the public Portfolio repo.</figcaption></figure>
+
+<h2 id="limits">Known limits and next steps</h2>
+<ul>
+<li>The table itself is not saved: reloading the page clears it (stars and level are kept).</li>
+<li>No offline support or install prompt on the website; adding a manifest and service worker would make it a full PWA.</li>
+<li>Light theme only, on every platform.</li>
+<li>English only; a Tamil voice and labels would suit the local audience.</li>
+<li>The older Capacitor <code>ios/</code> project shares the shell's bundle id and could be removed to avoid confusion.</li>
+<li>The APK is debug-signed; a Play Store release would need a release keystore.</li>
+</ul>
+
+<footer>Written from the source code on 17 November 2026. Source: <a href="https://github.com/tgopinath/money-master">github.com/tgopinath/money-master</a></footer>
+</main></body></html>

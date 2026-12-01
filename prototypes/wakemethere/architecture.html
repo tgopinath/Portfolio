@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wake Me There architecture</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Rajdhani:wght@600;700&display=swap">
+<link rel="stylesheet" href="../_arch/arch.css">
+<script type="module" src="../_arch/arch.js"></script>
+</head>
+<body><main class="wrap">
+<div class="kicker">Architecture</div>
+<h1>Wake Me There</h1>
+<p class="lead">Wake Me There is a travel alarm for iPhone. You pick your stop and how close you want to be woken, then nap on the bus or train. The alarm rings as you approach, even with the phone locked or on silent. The engineering idea is reliability in layers: continuous background location does the main work, a geofence stands behind it in case iOS closes the app, and a time-sensitive notification carries a custom alarm sound. There is no server and no account; everything stays on the phone.</p>
+<div class="glance">
+  <div><b>Platforms</b><span>iOS 17+ native app; web prototype; Android demo app</span></div><div><b>Stack</b><span>SwiftUI, Core Location, MapKit, AVFoundation, UserNotifications</span></div>
+  <div><b>Data</b><span>On device only, in UserDefaults; no backend</span></div><div><b>Hosting</b><span>Prototype on Vercel; APK on GitHub Releases</span></div>
+</div>
+<nav class="toc" aria-label="On this page"><a href="#system">System</a><a href="#flow">User flow</a><a href="#data">Data flow</a><a href="#modules">Modules</a><a href="#platforms">Platforms</a><a href="#sources">Data sources</a><a href="#quality">Offline, privacy, accessibility</a><a href="#deploy">Build &amp; deploy</a><a href="#limits">Limits &amp; next</a></nav>
+
+<h2 id="system">System architecture</h2>
+<p>The product has three separate builds. The <strong>real app</strong> is native SwiftUI and talks only to Apple frameworks on the phone. The <strong>web prototype</strong> is one HTML file that mirrors the app's screens and logic, with a simulated GPS trip so anyone can try the alarm in a browser. The <strong>Android app</strong> is a Capacitor shell that bundles a copy of that prototype, so it is a demo of the design, not a working location alarm.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart LR
+  subgraph IOS["iOS app - SwiftUI"]
+    UI["Views<br>Home, New stop, Trip, Ringing"]
+    TM["TripManager"]
+    AP["AlarmPlayer and AlarmTone"]
+    PS["PlaceSearch"]
+    DS["DestinationStore"]
+  end
+  subgraph APPLE["Apple frameworks on the phone"]
+    CL["Core Location<br>GPS and geofence"]
+    MK["MapKit<br>maps and place search"]
+    UN["UserNotifications"]
+    AV["AVFoundation audio"]
+  end
+  UD[("UserDefaults")]
+  UI --> TM
+  UI --> PS
+  UI --> DS
+  TM --> CL
+  TM --> AP
+  TM --> UN
+  AP --> AV
+  PS --> MK
+  DS --> UD
+  TM --> UD
+  subgraph WEB["Web prototype - one HTML file"]
+    SIM["Simulated route and GPS"]
+    WUI["Same screens in HTML and SVG"]
+  end
+  subgraph HOST["Hosting"]
+    V["Vercel<br>prototype folder"]
+    GR["GitHub Releases<br>APK"]
+  end
+  subgraph AND["Android demo"]
+    CAP["Capacitor shell<br>bundled copy of the prototype"]
+  end
+  WEB --> V
+  WEB -. "copied into www" .-> CAP
+  CAP --> GR
+</pre><figcaption>The iOS app uses only on-device Apple frameworks. The prototype and Android demo share one HTML file.</figcaption></figure>
+
+<h2 id="flow">Main user flow</h2>
+<p>The core job is "wake me before my stop". A stop is saved once and can be started again from the list with a swipe.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  S(["Open app"]) --> P{"Location allowed?"}
+  P -- "Not yet" --> ASK["Ask for When In Use<br>and notifications"]
+  ASK --> H
+  P -- "Yes" --> H["Stops tab<br>map and saved stops"]
+  H --> ADD["New stop sheet"]
+  ADD --> FIND["Search a place<br>or tap the map"]
+  FIND --> RAD["Set alarm distance<br>200 m to 10 km"]
+  RAD --> SAVE{"Save or Save and start"}
+  SAVE -- "Save" --> H
+  H -- "Swipe or tap Start" --> T
+  SAVE -- "Save and start" --> T["Trip screen<br>live distance, progress, ETA"]
+  T --> ALW["Ask for Always location<br>in context"]
+  ALW --> WAIT["Phone locked, user naps"]
+  WAIT --> IN{"Inside the radius?"}
+  IN -- "No" --> WAIT
+  IN -- "Yes" --> R["Ringing screen<br>sound, vibration, notification"]
+  R -- "Snooze" --> SN["Silent for 60 s"] --> R
+  R -- "I am awake" --> END["Trip ends<br>logged in Trips"]
+  T -- "End trip" --> END
+</pre><figcaption>"Always" permission is requested only when the first trip starts, where its purpose is obvious.</figcaption></figure>
+
+<h3>Trip states</h3>
+<p><code>TripManager</code> is a small state machine. These are its states and what moves it between them.</p>
+<figure class="diagram"><pre class="mermaid">
+stateDiagram-v2
+  [*] --> Idle
+  Idle --> Tracking: start stop
+  Tracking --> Tracking: new GPS fix outside radius
+  Tracking --> Ringing: fix inside radius or geofence entry
+  Ringing --> Snoozed: Snooze
+  Snoozed --> Ringing: after 60 seconds
+  Ringing --> Idle: end trip, logged as arrived
+  Tracking --> Idle: end trip, logged as ended
+  Snoozed --> Idle: end trip
+</pre><figcaption>While snoozed, new fixes and geofence events are ignored so the alarm does not restart early.</figcaption></figure>
+
+<h2 id="data">Data flow and state</h2>
+<p>The key path is a GPS fix arriving while the phone is locked. Core Location calls the delegate; <code>TripManager</code> works out the distance, retunes GPS accuracy for battery, checks the fix is trustworthy, and fires the alarm once.</p>
+<figure class="diagram"><pre class="mermaid">
+sequenceDiagram
+  participant CL as Core Location
+  participant TM as TripManager
+  participant AP as AlarmPlayer
+  participant UN as Notification Center
+  participant UI as SwiftUI views
+  CL->>TM: didUpdateLocations, latest fix
+  TM->>TM: distance to stop
+  TM->>CL: set accuracy and distance filter for remaining distance
+  TM->>UI: publish distance and progress
+  alt inside radius, fresh, precise, not snoozed
+    TM->>AP: start looping tone and vibration
+    TM->>UN: time-sensitive notification with arrival.wav
+    TM->>UI: isRinging true, show Ringing screen
+  end
+  CL-->>TM: didEnterRegion, backup path
+  TM->>AP: same fire, runs only once per trip
+</pre><figcaption>A fix counts only if it is under 60 seconds old and its accuracy is within the larger of 150 m or the alarm radius.</figcaption></figure>
+
+<h3>GPS accuracy tuning</h3>
+<table><thead><tr><th>Distance left to the alarm edge</th><th>Desired accuracy</th><th>Distance filter</th></tr></thead><tbody>
+<tr><td>More than 20 km</td><td>Hundred metres</td><td>300 m</td></tr>
+<tr><td>5 to 20 km</td><td>Nearest ten metres</td><td>80 m</td></tr>
+<tr><td>Under 5 km</td><td>Best</td><td>15 m</td></tr>
+</tbody></table>
+
+<h3>Where state lives</h3>
+<table><thead><tr><th>Store</th><th>Key or place</th><th>What it holds</th></tr></thead><tbody>
+<tr><td>UserDefaults</td><td><code>savedDestinations</code></td><td>Saved stops as JSON: name, subtitle, latitude, longitude, radius in metres</td></tr>
+<tr><td>UserDefaults</td><td><code>tripHistory</code></td><td>Finished trips, newest first, capped at 50; outcome is arrived or ended</td></tr>
+<tr><td>UserDefaults</td><td><code>activeTrip</code>, <code>activeTripStartedAt</code></td><td>The running trip, so it resumes if iOS relaunches the app for a geofence</td></tr>
+<tr><td>Core Location</td><td>Monitored region</td><td>One circular region per active trip, keyed by the stop's id</td></tr>
+<tr><td>App Library folder</td><td><code>Library/Sounds/arrival.wav</code></td><td>A generated alarm tone of about 25 seconds, written once at launch for notifications</td></tr>
+<tr><td>Memory only</td><td><code>lastDeleted</code></td><td>The last deleted stop, for the Undo toast</td></tr>
+</tbody></table>
+
+<h2 id="modules">Key modules</h2>
+<table><thead><tr><th>File / module</th><th>Responsibility</th></tr></thead><tbody>
+<tr><td><code>WakeMeThereApp.swift</code></td><td>App entry and AppDelegate. Sets the notification delegate, installs the alarm sound, creates <code>TripManager</code> at launch so geofence events after a background relaunch reach it. <code>RootView</code> switches between Home and Trip and shows Ringing as a full-screen cover.</td></tr>
+<tr><td><code>Services/TripManager.swift</code></td><td>The trip engine: permissions, start and end, background location session, geofence, accuracy tuning, fire, 60-second snooze, resume after relaunch.</td></tr>
+<tr><td><code>Services/AlarmPlayer.swift</code></td><td>Plays a looping tone with the playback audio category so it sounds on silent, plus a vibration every 1.4 s. <code>AlarmTone</code> synthesises the WAV in code, so the app ships no audio files.</td></tr>
+<tr><td><code>Services/PlaceSearch.swift</code></td><td>MapKit autocomplete for addresses and points of interest, biased to a 200 km box around the user, then resolves the chosen result to a coordinate.</td></tr>
+<tr><td><code>Services/DemoMode.swift</code></td><td>Debug builds only. <code>-demo</code> launch arguments load sample Chennai stops and history and open a set state for screenshots and reviews.</td></tr>
+<tr><td><code>Models/Destination.swift</code></td><td>The stop model and distance and duration formatting.</td></tr>
+<tr><td><code>Models/DestinationStore.swift</code></td><td>Saved stops and trip history with add, edit, delete, undo and persistence.</td></tr>
+<tr><td><code>Views/</code></td><td><code>HomeView</code> (Stops and Trips tabs, swipe actions, Undo toast), <code>AddDestinationView</code> (search, map tap to drop a pin, distance slider and presets), <code>TripView</code> (live map and progress), <code>RingingView</code>.</td></tr>
+<tr><td><code>prototype/index.html</code></td><td>The web prototype: screens, a sample 24 km route drawn in SVG, a trip simulator panel, and the same chirp tone made with Web Audio.</td></tr>
+<tr><td><code>android-app/</code></td><td>Capacitor 8 project, app id <code>com.gopinath.wakemethere</code>, with the prototype copied into <code>www</code>.</td></tr>
+</tbody></table>
+
+<h2 id="platforms">Platforms</h2>
+<h3>iOS, native</h3>
+<p>SwiftUI app for iOS 17 and later, bundle id <code>com.gopinath.WakeMeThere</code>, portrait only. It declares the <code>location</code> background mode and two location usage strings. Its look is stock Apple HIG: a <code>TabView</code>, large titles, inset-grouped lists and forms, swipe actions, confirmation dialogs and a full-screen alarm. An audit of the HIG components is kept in <code>AUDIT-HIG.md</code>. This app is not a web shell, so the Kolam iOS kit does not apply to it.</p>
+<h3>Web prototype</h3>
+<p>A single page with no build step, styled with Kolam tokens (<code>kolam/tokens.css</code>, Lato). It draws an iPhone frame around the app screens because its job is to show the iOS design. A side panel stands in for GPS: start a stop on the phone, then choose the travel mode speed, speed the clock up, pause, skip ahead or lock the phone. The simulator reuses the app's rules: the same accuracy tiers, the same fire and snooze logic and a matching chirp pattern. Its state is in memory only and resets on reload.</p>
+<h3>Android demo</h3>
+<p>A bundled Capacitor app: <code>android-app/www/index.html</code> is the prototype plus an extra "Android app mode" block that removes the iPhone frame and scales the 360 by 780 app screen to fit the device. Inside the Android app the Kolam M3 kit (<code>m3/kolam-m3.js</code> and <code>.css</code>) adds <code>k-android</code> to the page, so it follows Material 3: a navigation bar, a floating add button, M3 dialogs and chips. The hardware Back button closes a dialog, leaves the stop screen, ends a trip or returns to Stops before exiting. You can preview this look in a browser with <code>?app=android</code>. The Android demo uses the simulated trip, not real GPS.</p>
+
+<h2 id="sources">Data sources and APIs</h2>
+<table><thead><tr><th>Source</th><th>Used for</th><th>Licence / key</th></tr></thead><tbody>
+<tr><td>Core Location</td><td>Live position, background updates, region monitoring</td><td>Apple framework, no key</td></tr>
+<tr><td>MapKit</td><td>Maps, alarm-zone circles, place autocomplete and lookup</td><td>Apple framework, no key</td></tr>
+<tr><td>UserNotifications</td><td>Time-sensitive arrival notification</td><td>Apple framework, no key</td></tr>
+<tr><td>Prototype sample data</td><td>Seven Chennai places on one Tambaram to Chennai Central route</td><td>Written by hand in the page; the map is drawn in SVG, no map service</td></tr>
+</tbody></table>
+
+<h2 id="quality">Offline, performance, privacy and accessibility</h2>
+<p><strong>Offline.</strong> Tracking and the alarm need no network. Place search and map tiles use MapKit, which needs a connection when you add a stop.</p>
+<p><strong>Battery.</strong> GPS precision drops when far from the stop and sharpens close to it (see the table above). Background updates are only on during a trip and are switched off when it ends.</p>
+<p><strong>Reliability.</strong> Stale or imprecise fixes are ignored to avoid false alarms. The geofence is a second trigger, and with "Always" permission iOS relaunches the app on entry. The alarm audio uses the playback category so it ignores the silent switch.</p>
+<p><strong>Privacy.</strong> There is no server, account or analytics in the code. Location is used on the phone and never sent anywhere by the app; stops and history stay in UserDefaults.</p>
+<p><strong>Accessibility.</strong> The HIG audit records Dynamic Type, VoiceOver labels and values (for example the distance slider reads its value), Reduce Motion and contrast fixes. The prototype gives its swipe rows keyboard support (Enter to open, Delete to remove) and ARIA roles on tabs and chips.</p>
+
+<h2 id="deploy">Build and deploy</h2>
+<figure class="diagram"><pre class="mermaid">
+flowchart LR
+  subgraph IOSB["iOS"]
+    X["Xcode project"] --> XB["xcodebuild"]
+    XB --> SIMR["Simulator"]
+    XB --> DEV["Own iPhone<br>free Personal Team"]
+  end
+  subgraph WEBB["Web"]
+    PR["prototype folder"] --> GH["GitHub main"]
+    GH --> VC["Vercel, git-connected"]
+    VC --> LIVE["wake-me-there.vercel.app"]
+  end
+  subgraph ANDB["Android"]
+    PR -. "copy plus app mode block" .-> WWW["android-app www"]
+    WWW --> GR["Gradle assemble"]
+    GR --> APK["wake-me-there.apk"]
+    APK --> REL["GitHub Release v1.0.0"]
+  end
+</pre><figcaption>The iOS app is not on the App Store; it is built and installed from Xcode.</figcaption></figure>
+<p>A push to <code>main</code> deploys the prototype, because the Vercel project serves the <code>prototype</code> folder. The Android APK is built locally from <code>android-app</code> and uploaded to the <code>v1.0.0</code> release. Builds signed with a free team expire after seven days on a device.</p>
+
+<h2 id="limits">Known limits and next steps</h2>
+<ul>
+<li>Distance is a straight line to the stop, not distance along the route, so a winding route can ring a little early.</li>
+<li>The alarm rings through the app's own audio session and a notification; it is not a system alarm, so Focus modes can still affect the notification. AlarmKit (iOS 26) is listed as a next step in the README.</li>
+<li>Snooze is a fixed 60 seconds and re-rings at the same radius.</li>
+<li>One alarm tone only; no Live Activity or Dynamic Island yet.</li>
+<li>The Android app and web prototype are demos with a simulated trip; there is no real Android location alarm.</li>
+</ul>
+
+<footer>Written from the source code on 17 November 2026. Source: github.com/tgopinath/WakeMeThere</footer>
+</main></body></html>

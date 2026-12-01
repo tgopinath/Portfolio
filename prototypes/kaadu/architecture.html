@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kaadu architecture</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Rajdhani:wght@600;700&display=swap">
+<link rel="stylesheet" href="../_arch/arch.css">
+<script type="module" src="../_arch/arch.js"></script>
+</head>
+<body><main class="wrap">
+<div class="kicker">Architecture</div>
+<h1>Kaadu (காடு)</h1>
+<p class="lead">Kaadu is a field guide to every kind of plant, grouped by how it grows: trees, shrubs, vines, herbs, grasses, ferns, succulents, water plants, mosses, palms and conifers, plus fruits and vegetables. It works in English and Tamil. The main idea is a small hand-written library of 102 well-known plants, many from India and Tamil Nadu, with live data from iNaturalist, Wikipedia and Wikidata added around it. Because of that, every list goes on past the library to every recorded species. There is no backend and no build step. The same static site is the website, the Android app and the iPhone app.</p>
+<div class="glance">
+  <div><b>Platforms</b><span>Web PWA, Android (Capacitor shell, remote), iPhone (SwiftUI WKWebView shell)</span></div><div><b>Stack</b><span>Plain HTML, CSS and ES modules, Kolam design system, no framework, no build</span></div>
+  <div><b>Data</b><span>102 library plants in <code>data.js</code>, live iNaturalist, Wikipedia, Tamil Wikipedia, Wikidata</span></div><div><b>Hosting</b><span>Vercel project <code>kaadu-plants</code>, static files, deployed from the CLI</span></div>
+</div>
+<nav class="toc" aria-label="On this page"><a href="#system">System</a><a href="#flow">User flow</a><a href="#data">Data flow</a><a href="#modules">Modules</a><a href="#platforms">Platforms</a><a href="#sources">Data sources</a><a href="#quality">Offline, privacy, accessibility</a><a href="#deploy">Build &amp; deploy</a><a href="#limits">Limits &amp; next</a></nav>
+
+<h2 id="system">System architecture</h2>
+<p>The browser does all the work. <code>index.html</code> loads the Kolam stylesheets, the app's own <code>styles.css</code>, the Kolam M3 and iOS kits from GitHub Pages, and one ES module, <code>app.js</code>. <code>app.js</code> imports the plant library (<code>data.js</code>, which imports the taxon IDs in <code>ids.js</code>), the Tamil names (<code>data-ta.js</code>) and the interface text (<code>i18n.js</code>). It then talks straight to public, keyless APIs from the browser. A hash router picks the view, and each view writes HTML into one <code>&lt;main id="app"&gt;</code> element.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  subgraph UI["Client UI"]
+    IDX["index.html<br>header, tab bar, icons"] --> APP["app.js<br>hash router + views"]
+    APP --> LIB["data.js + ids.js<br>102 plants, 15 groups"]
+    APP --> TA["data-ta.js + i18n.js<br>Tamil names, UI text"]
+  end
+  subgraph ST["State on the device"]
+    LS["localStorage kd.*"]
+    SS["sessionStorage kd.nav"]
+    SW["sw.js caches<br>shell + photos"]
+  end
+  subgraph EXT["Public APIs, no keys"]
+    INAT["iNaturalist API v1"]
+    WP["Wikipedia + Tamil Wikipedia"]
+    WD["Wikidata SPARQL"]
+    TTS["Web Speech voices"]
+  end
+  subgraph NAT["Native shells"]
+    AND["Android Capacitor<br>loads live URL"]
+    IOS["iPhone SwiftUI<br>WKWebView"]
+  end
+  subgraph HOST["Hosting"]
+    V["Vercel kaadu-plants<br>static files"]
+    KIT["GitHub Pages<br>Kolam M3 + iOS kits"]
+  end
+  APP --> LS
+  APP --> SS
+  APP --> INAT
+  APP --> WP
+  APP --> WD
+  APP --> TTS
+  V --> IDX
+  KIT --> IDX
+  AND --> V
+  IOS --> V
+</pre><figcaption>One static site, three ways to open it. All live data is fetched by the browser from public APIs.</figcaption></figure>
+
+<h2 id="flow">Main user flow</h2>
+<p>The core job is to find a plant and learn about it. Someone opens Discover and sees the Plant of the day. They pick a growth form or search, then open a plant page. On the plant page they can swipe to the next plant, hear the name spoken, or save the plant to My list.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  S(["Open Kaadu"]) --> D["Discover<br>Plant of the day, shelves"]
+  D --> C{"How to look?"}
+  C -->|"Growth form chip"| G["Group page #/g/key"]
+  C -->|"Search"| Q["Search #/search/q"]
+  C -->|"Tree of life"| E["Explore #/explore/id"]
+  G --> L["Library plants first"]
+  L --> M["Live iNaturalist list<br>scrolls without end"]
+  Q --> M
+  E --> M
+  L --> P["Plant page #/p/key"]
+  M --> P2["Species page #/t/id"]
+  P --> A{"Next step"}
+  P2 --> A
+  A -->|"Swipe or arrow key"| P
+  A -->|"Speaker"| SAY["Say the name"]
+  A -->|"Save"| ML["My list"]
+</pre><figcaption>Library plants open at <code>#/p/&lt;key&gt;</code>. Any other species opens at <code>#/t/&lt;iNaturalist id&gt;</code>. If that id belongs to a library plant, the router sends it to the library page instead.</figcaption></figure>
+
+<h3>Routes</h3>
+<table><thead><tr><th>Hash route</th><th>View</th></tr></thead><tbody>
+<tr><td><code>#/</code></td><td>Discover: Plant of the day banner, Recently viewed, My list, Top plants in India, a shelf per growth form, then the full library and the live list</td></tr>
+<tr><td><code>#/g/&lt;group&gt;</code></td><td>One growth form: its library plants (A to Z bar when there are more than 6), then the live list for that group</td></tr>
+<tr><td><code>#/types</code></td><td>Plant types: a tile per group with its blurb and library count</td></tr>
+<tr><td><code>#/explore/&lt;id&gt;</code></td><td>Tree of life: child taxa of a branch, most recorded first, with breadcrumbs from the plant kingdom (iNaturalist 47126)</td></tr>
+<tr><td><code>#/game/&lt;mode&gt;</code></td><td>Games hub and six games: Name it, Which type?, Odd one out, Find it, Memory match, Fruit or vegetable?</td></tr>
+<tr><td><code>#/search/&lt;q&gt;</code></td><td>Library matches (name, scientific name, family, Tamil name, group) and then iNaturalist autocomplete results</td></tr>
+<tr><td><code>#/saved</code></td><td>My list</td></tr>
+<tr><td><code>#/p/&lt;key&gt;</code>, <code>#/t/&lt;id&gt;</code></td><td>Plant page: photo slides, name and speaker, Save, Wikipedia link, facts, growth forms, More like this</td></tr>
+</tbody></table>
+
+<h2 id="data">Data flow and state</h2>
+<p>A plant page is put together from up to four sources. The library entry gives the hand-written facts. iNaturalist gives photos, the family, the record count and the Wikipedia title. Wikidata gives a Tamil name for species outside the library. Wikipedia, or Tamil Wikipedia when Tamil is on, gives a three-sentence summary. Each step checks that the page is still the one on screen before it writes, so a fast swipe never shows the wrong plant.</p>
+<figure class="diagram"><pre class="mermaid">
+sequenceDiagram
+  participant U as User
+  participant A as app.js
+  participant L as data.js
+  participant I as iNaturalist
+  participant D as Wikidata
+  participant W as Wikipedia
+  U->>A: open #/p/neem or #/t/id
+  A->>L: library entry, if any
+  A->>I: GET /taxa/id with locale=ta when Tamil
+  I-->>A: photos, family, records, wiki URL
+  opt species outside the library
+    A->>D: SPARQL P3151 to Tamil label
+    D-->>A: Tamil name or none
+  end
+  A-->>U: hero, facts, More like this
+  opt Tamil is on
+    A->>W: en langlinks lllang=ta
+    A->>W: ta REST page summary
+  end
+  A->>W: en REST page summary if no Tamil text
+  W-->>A: first 3 sentences + page URL
+  A-->>U: summary, Wikipedia button, sources
+</pre><figcaption>The page draws as soon as iNaturalist answers. The Wikipedia summary fills in afterwards.</figcaption></figure>
+
+<h3>Where state lives</h3>
+<table><thead><tr><th>Key / place</th><th>What it holds</th></tr></thead><tbody>
+<tr><td><code>kd.lang</code></td><td>Interface language, <code>en</code> or <code>ta</code></td></tr>
+<tr><td><code>kd.saved</code></td><td>My list: an array of <code>{h, n, sci, img}</code> (route, name, scientific name, photo), newest first</td></tr>
+<tr><td><code>kd.recent</code></td><td>Recently viewed plant pages, newest first, last 20</td></tr>
+<tr><td><code>kd.scope</code></td><td>Live list scope: <code>india</code> (iNaturalist place 6681) or <code>world</code></td></tr>
+<tr><td><code>kd.lib.v2</code></td><td>Library photo URL, attribution and record count per taxon id, kept for one day</td></tr>
+<tr><td><code>kd.ta.v1</code></td><td>Wikidata Tamil names by iNaturalist id, including misses so they are not asked again</td></tr>
+<tr><td><code>kd.score.&lt;mode&gt;</code></td><td>Game stars, games played and streak, one key per game</td></tr>
+<tr><td><code>kd.swipeHint</code></td><td>Whether the swipe tip has been shown</td></tr>
+<tr><td><code>sessionStorage kd.nav</code></td><td>The list the last plant was opened from, used for previous and next</td></tr>
+<tr><td>In memory</td><td><code>memo</code> map of iNaturalist promises (one request per path per session), the current game round</td></tr>
+<tr><td>Cache Storage</td><td><code>kd-shell-v10-ios</code> (app files, fonts, Kolam kits) and <code>kd-img-v1</code> (iNaturalist photos)</td></tr>
+</tbody></table>
+<p>Nothing leaves the device apart from the API requests. There are no accounts and no server.</p>
+
+<h3>Live lists that scroll without end</h3>
+<p>Group lists, the home list and the tree of life use the same pattern. An <code>IntersectionObserver</code> watches a sentinel with an 800 px margin, and each load asks for 30 more. Group lists call <code>/observations/species_counts</code> with the group's taxon ids, <code>quality_grade=research</code>, <code>photos=true</code> and, for India, <code>place_id=6681</code>. Library plants are skipped so they do not show twice. The tree of life calls <code>/taxa?parent_id=…&amp;order_by=observations_count</code>. If the sentinel is still on screen after a page loads, the next page loads straight away. A failed page shows Try again in place.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  O["Sentinel near the viewport"] --> B{"Busy or at end?"}
+  B -->|"yes"| X["Wait"]
+  B -->|"no"| F["Fetch page n, 30 per page"]
+  F --> K["Drop no-photo taxa<br>and library plants"]
+  K --> T{"Tamil on?"}
+  T -->|"yes"| N["Wikidata Tamil names"]
+  T -->|"no"| R["Append cards"]
+  N --> R
+  R --> E{"Fewer than 30?"}
+  E -->|"yes"| Z["Show seen them all"]
+  E -->|"no"| O
+</pre></figure>
+
+<h3>Switching language</h3>
+<p>The language switch sits in the Profile panel. It saves <code>kd.lang</code>, rewrites every element marked <code>data-t</code>, <code>data-t-ph</code> or <code>data-t-label</code>, and re-runs the router in place, keeping the scroll position. Library plants use the hand-written Tamil names. Live species use Wikidata. When a name has no Tamil form, it stays in English. Inside the apps, the M3 navigation bar and iOS tab bar are relabelled, and two long Tamil labels get shorter words.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  T["Tap language switch"] --> S["Save kd.lang"]
+  S --> Y["syncLang: rewrite data-t text"]
+  Y --> R["route keep=true<br>redraw current view"]
+  R --> N{"Name source"}
+  N -->|"library plant"| H["data-ta.js"]
+  N -->|"live species"| W["Wikidata P3151 label"]
+  N -->|"no Tamil name"| E["English name"]
+  R --> P{"In an app?"}
+  P -->|"Android"| M["Relabel M3 nav bar"]
+  P -->|"iPhone"| I["Relabel iOS tab bar"]
+</pre></figure>
+
+<h2 id="modules">Key modules</h2>
+<table><thead><tr><th>File / module</th><th>Responsibility</th></tr></thead><tbody>
+<tr><td><code>index.html</code></td><td>Header with search, profile panel and language switch, the phone tab bar, an inline SVG icon sprite (line icons and one per growth form), kit loading</td></tr>
+<tr><td><code>app.js</code></td><td>About 1,070 lines. Hash router, every view, iNaturalist access with a promise cache, infinite lists, Wikipedia and Wikidata lookups, Web Speech, My list, games (Web Audio tones, confetti, haptics), swipe and arrow-key previous and next, and the Android and iPhone app modes</td></tr>
+<tr><td><code>data.js</code></td><td>15 groups (All plants, 13 growth forms with fruits and vegetables, and Flowering plants), each with the iNaturalist taxa its live list draws from, plus 102 hand-written plants with family, height, habitat, native range, uses and a short bio</td></tr>
+<tr><td><code>ids.js</code></td><td>250 iNaturalist taxon ids by scientific or group name, generated by <code>tools/resolve-ids.py</code></td></tr>
+<tr><td><code>data-ta.js</code></td><td>Tamil names for all 102 library plants</td></tr>
+<tr><td><code>i18n.js</code></td><td>162 interface strings in English and Tamil, Tamil group names, group blurbs, rank names</td></tr>
+<tr><td><code>styles.css</code></td><td>The app's dark look on top of Kolam, plus overrides for <code>html.k-android</code> and <code>html.k-ios</code></td></tr>
+<tr><td><code>kolam/</code></td><td>A copy of the Kolam design system's <code>tokens.css</code> and <code>kolam.css</code></td></tr>
+<tr><td><code>sw.js</code></td><td>Service worker: network first for the app shell, cache first for iNaturalist photos</td></tr>
+<tr><td><code>tools/resolve-ids.py</code></td><td>Looks up every name in <code>data.js</code> on iNaturalist (using curl) and rewrites <code>ids.js</code></td></tr>
+<tr><td><code>tools/shots.mjs</code></td><td>Headless Chrome screenshots at 390 px for the portfolio card, saved to <code>prototype/shots</code></td></tr>
+</tbody></table>
+<p>Note: the plant count in the repo README (70) is out of date. The code has 102 library plants.</p>
+
+<h2 id="platforms">Platforms</h2>
+<h3>Web and PWA</h3>
+<p>In a browser, Kaadu uses the Kolam design system with its own dark palette: Inter, flat cards with the name and a speaker over the photo, and a cinematic plant page. <code>index.html</code> sets <code>data-theme="dark"</code>. A manifest makes it installable as a standalone app. The header becomes a bottom tab bar on phones.</p>
+<h3>Android</h3>
+<p>The Android app is a Capacitor shell in <code>android-wrappers/kaadu</code>, app id <code>com.gopinath.kaadu</code>. It is a remote shell: <code>capacitor.config.json</code> sets <code>server.url</code> to the live site, so the app is always current. <code>MainActivity</code> is a plain <code>BridgeActivity</code>, and the bundled <code>www</code> page only says the app needs the internet. It is built with <code>android-wrappers/build-remote.sh</code>, which uploads <code>kaadu.apk</code> to the repo's GitHub release.</p>
+<p>Inside it, <code>kolam-m3.js</code> adds <code>html.k-android</code>. It does this in a Capacitor Android WebView, an installed Android PWA, or with <code>?app=android</code>. <code>app.js</code> then calls <code>KolamM3.init</code> with the Kaadu green, a top app bar with a profile action, and a five-destination navigation bar: Discover, Explore, Games, Search and My list. It hides the web tab bar, sends toasts through the M3 snackbar and haptics through <code>KolamM3.haptic</code>, and lets the system Back button close the profile panel or search first.</p>
+<h3>iPhone</h3>
+<p>The iPhone app is in <code>Kaadu-iOS</code> (repo <code>tgopinath/Kaadu-iOS</code>). It is a SwiftUI app for iOS 17 and later, with a <code>WKWebView</code> that loads the live site. It adds <code>Kaadu-iOS/1.0 Kolam-iOS/1.0</code> to the user agent and injects <code>window.KolamShell</code>. It also allows edge-swipe back, opens outside links in Safari's viewer, shows an offline screen with Try Again, and turns <code>haptic</code> messages from the page into iOS haptics.</p>
+<p><code>kolam-ios.js</code> sees the shell and adds <code>html.k-ios</code>. <code>app.js</code> then calls <code>KolamIOS.init</code> with large titles on the main tabs and Back plus a centred title on inner pages, where the Back label names the tab it returns to. It also sets up a tab bar with four tabs and a trailing Search tab, and moves the search field under the bar. <code>?app=ios</code> forces this look in a browser for testing.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  L["Page loads kits"] --> Q{"Which host?"}
+  Q -->|"Kaadu-iOS UA or KolamShell"| I["html.k-ios<br>KolamIOS.init"]
+  Q -->|"Android WebView or PWA"| A["html.k-android<br>KolamM3.init"]
+  Q -->|"Any browser"| W["Kolam web look"]
+  I --> IB["Large titles, tab bar<br>with Search tab"]
+  A --> AB["App bar, 5-item<br>navigation bar, snackbar"]
+</pre><figcaption>iOS is checked first. If it matches, <code>app.js</code> removes the Android classes.</figcaption></figure>
+
+<h2 id="sources">Data sources and APIs</h2>
+<table><thead><tr><th>Source</th><th>Used for</th><th>Licence / key</th></tr></thead><tbody>
+<tr><td>Hand-written library (<code>data.js</code>, <code>data-ta.js</code>)</td><td>102 plants: names, Tamil names, growth forms, family, height, habitat, native range, uses, bio</td><td>App content, no key</td></tr>
+<tr><td>iNaturalist <code>/taxa/&lt;ids&gt;</code></td><td>Library photos in batches of 30, and plant page details (photos, ancestors, record count, Wikipedia URL)</td><td>Public API, no key; photo attribution shown under each photo</td></tr>
+<tr><td>iNaturalist <code>/observations/species_counts</code></td><td>Group lists and the home Top plants in India shelf (Plantae 47126, place 6681)</td><td>Public API, no key</td></tr>
+<tr><td>iNaturalist <code>/taxa/autocomplete</code></td><td>Search, limited to plants, Tamil locale when Tamil is on</td><td>Public API, no key</td></tr>
+<tr><td>iNaturalist <code>/taxa?parent_id=</code></td><td>Tree of life branches, most recorded first</td><td>Public API, no key</td></tr>
+<tr><td>Wikipedia REST <code>page/summary</code></td><td>Three-sentence summary and the Wikipedia button, English or Tamil</td><td>CC BY-SA text, no key</td></tr>
+<tr><td>Wikipedia <code>api.php</code> langlinks</td><td>Finding the Tamil Wikipedia title for an English article</td><td>No key</td></tr>
+<tr><td>Wikidata SPARQL</td><td>Tamil labels for species by iNaturalist id (property P3151)</td><td>CC0, no key</td></tr>
+<tr><td>Web Speech API</td><td>Saying names aloud with an <code>en-IN</code> or <code>ta-IN</code> voice, rate 0.9</td><td>On-device voices; a toast if none</td></tr>
+<tr><td>Kolam kits on GitHub Pages</td><td>M3 and iOS app looks</td><td>Gopinath's own design system</td></tr>
+</tbody></table>
+
+<h2 id="quality">Offline, performance, privacy and accessibility</h2>
+<p><strong>Offline.</strong> <code>sw.js</code> pre-caches the app files and serves them network first, falling back to the cache. Google Fonts and the Kolam kit files are cached the same way. iNaturalist photos are cached as they are seen, so library plants and saved plants still show photos offline. Live lists, search and summaries need a connection, and they show a clear message with Try again. The service worker is not registered on localhost. Both native shells load the live site, so they need the internet to start.</p>
+<p><strong>Performance.</strong> No framework and no build. <code>vercel.json</code> sends <code>no-cache</code> for the app files, so updates show on the next load. Library photos and Tamil names are cached on the device. The same iNaturalist path is never fetched twice in a session. Images load lazily and request the size they need (square, small, medium or large).</p>
+<p><strong>Privacy.</strong> No accounts, analytics or server. My list, scores and settings stay in <code>localStorage</code>. API requests carry only plant ids and search text.</p>
+<p><strong>Accessibility.</strong> A skip link, a labelled language switch with <code>role="switch"</code>, <code>aria-current</code> on tabs and filters, live regions for list loading and game feedback, and alt text on plant photos. Tamil text carries <code>lang="ta"</code> so screen readers and fonts (Noto Sans Tamil) handle it. Swipe and slide animations respect <code>prefers-reduced-motion</code>. Previous and next also work with the arrow keys.</p>
+
+<h2 id="deploy">Build and deploy</h2>
+<p>There is no build. The repo is plain static files. The Vercel project <code>kaadu-plants</code> is not connected to git. The Vercel API shows no git link, and the deployments carry no commit. Deploys are made with the Vercel CLI from a git-free copy of the folder, which leaves out <code>.git</code>, <code>prototype</code> and <code>tools</code>. So pushing to GitHub does not change the live site. The native shells pick up a new web deploy on their next launch without a rebuild.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  DEV["Local folder<br>All pets/kaadu"] --> IDS["tools/resolve-ids.py<br>when plants change"]
+  IDS --> DEV
+  DEV -->|"git push"| GH["GitHub tgopinath/kaadu<br>source of record"]
+  DEV -->|"rsync, no .git, tools, prototype"| CP["Clean copy"]
+  CP -->|"vercel deploy --prod"| V["Vercel kaadu-plants"]
+  V --> WEB["kaadu-plants.vercel.app"]
+  WEB --> AND["Android shell<br>build-remote.sh, APK release"]
+  WEB --> IOS["iPhone shell<br>Xcode build"]
+</pre><figcaption>GitHub and Vercel are updated separately. The shells only need rebuilding when the shell itself changes.</figcaption></figure>
+<p>To change the service worker cache, bump <code>SHELL</code> in <code>sw.js</code>, as was done for <code>kd-shell-v10-ios</code>. After adding plants or groups, run <code>tools/resolve-ids.py</code> so <code>ids.js</code> has their taxon ids.</p>
+
+<h2 id="limits">Known limits and next steps</h2>
+<ul>
+<li>Tamil bios are not written yet. In Tamil, library plants show the Tamil Wikipedia summary, or the English bio when there is none. Hand-written facts (height, habitat, uses) are English only.</li>
+<li>Tree, shrub, vine, herb, fruit and vegetable lists are approximations. These forms are not single branches of the tree of life, so their live lists draw on families and genera that are almost all of that form, and the app says so.</li>
+<li>iNaturalist search returns genera and families as well as species. It is not filtered to species.</li>
+<li>Live lists, search and summaries need a connection, and both native shells need one to start.</li>
+<li>Name pronunciation depends on the voices installed on the device. Many devices have no Tamil voice.</li>
+<li>The README's plant count (70) is out of date. The code has 102.</li>
+<li>Deploys are manual CLI runs. Connecting <code>kaadu-plants</code> to the GitHub repo would make a push enough.</li>
+</ul>
+
+<footer>Written from the source code on 17 November 2026. Source: <a href="https://github.com/tgopinath/kaadu">github.com/tgopinath/kaadu</a></footer>
+</main></body></html>

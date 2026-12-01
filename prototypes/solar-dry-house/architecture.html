@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Solar Dry House architecture</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Rajdhani:wght@600;700&display=swap">
+<link rel="stylesheet" href="../_arch/arch.css">
+<script type="module" src="../_arch/arch.js"></script>
+</head>
+<body><main class="wrap">
+<div class="kicker">Architecture</div>
+<h1>Solar Dry House</h1>
+<p class="lead">Solar Dry House helps farmers who dry produce in a greenhouse-type solar dryer. It reads the live 16-day forecast for the dryer's town and turns it into a ready date for each of 58 crops and farm materials, plus a batch calculator and a how-it-works guide. The main idea is small and honest: each material has a drying curve fitted to typical guide values, each forecast day gets a "drying factor" from sunshine and humidity, and the app walks the forecast until the drying work is used up. Everything runs in the browser. There is no backend and no account.</p>
+<div class="glance">
+  <div><b>Platforms</b><span>Web/PWA, Android (bundled Capacitor app), iPhone (WKWebView shell)</span></div><div><b>Stack</b><span>Plain HTML, CSS and ES modules, no framework, no build step for the site</span></div>
+  <div><b>Data</b><span>58 materials in <code>materials.js</code>, live weather from Open-Meteo, place and settings in localStorage</span></div><div><b>Hosting</b><span>Vercel static site, deployed from GitHub <code>main</code></span></div>
+</div>
+<nav class="toc" aria-label="On this page"><a href="#system">System</a><a href="#flow">User flow</a><a href="#data">Data flow</a><a href="#algorithm">Drying dates</a><a href="#location">Location</a><a href="#modules">Modules</a><a href="#platforms">Platforms</a><a href="#sources">Data sources</a><a href="#quality">Offline, privacy, accessibility</a><a href="#deploy">Build &amp; deploy</a><a href="#limits">Limits &amp; next</a></nav>
+
+<h2 id="system">System architecture</h2>
+<p>The whole app is one page, <code>index.html</code>, driven by <code>app.js</code>. It imports three small modules: <code>materials.js</code> (the data and the drying-curve maths), <code>weather.js</code> (forecast calls and the inside-the-house estimates) and <code>location.js</code> (where the dryer is). A hash router draws four tabs: Today, Materials, Batch and Guide, plus a detail page per material.</p>
+<p>The browser talks straight to three free, keyless services: Open-Meteo for the forecast, Open-Meteo's geocoder for typed towns, and BigDataCloud for turning GPS coordinates into a town name. The native shells add only two things: a native location bridge and a user-agent token that switches on the platform look.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart LR
+  subgraph UI["Client UI"]
+    IDX["index.html<br>Kolam look"] --> APP["app.js<br>router and views"]
+    APP --> MAT["materials.js<br>58 materials, drying curve"]
+    APP --> WX["weather.js<br>forecast and day factor"]
+    APP --> LOC["location.js<br>web or mobile mode"]
+  end
+  subgraph Store["State and storage"]
+    LS[("localStorage<br>place, weather, settings")]
+    SW["sw.js<br>offline cache"]
+  end
+  subgraph APIs["External APIs, no keys"]
+    OM["Open-Meteo forecast"]
+    GEO["Open-Meteo geocoding"]
+    BDC["BigDataCloud reverse geocode"]
+  end
+  subgraph Shells["Native shells"]
+    AND["Android app<br>Capacitor, bundled files"]
+    IOS["iPhone app<br>WKWebView, live site"]
+  end
+  subgraph Host["Hosting"]
+    VER["Vercel static site"]
+  end
+  WX --> OM
+  WX --> GEO
+  LOC --> BDC
+  APP --> LS
+  VER --> IDX
+  IOS --> VER
+  AND --> IDX
+  SW -.-> IDX
+</pre><figcaption>One static page, three modules and three free APIs. The Android app ships its own copy of the files; the iPhone app loads the live site.</figcaption></figure>
+
+<h2 id="flow">Main user flow</h2>
+<p>The core job is "I have this crop, when will it be dry?". The first step is always knowing where the dryer is. After that the Today tab shows the forecast and the best day to load, and a material page shows the ready date.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  S([Open app]) --> P{"Place saved?"}
+  P -- No --> W["Welcome screen<br>find the place"]
+  W --> SET["Place saved on device"]
+  P -- Yes --> H
+  SET --> H["Today tab<br>outside and estimated inside conditions"]
+  H --> D["16-day strip<br>Good, Fair or Slow per day"]
+  H --> B["Best time to load<br>next three days"]
+  H --> M["Materials tab<br>search, category, target moisture"]
+  M --> DT["Material page<br>days to target, drying curve"]
+  DT --> R["Ready dates<br>from the live forecast"]
+  DT --> HOT["Heat warning if the house<br>runs too hot for this crop"]
+  DT --> C["Plan a batch<br>weight, trays, ready date"]
+</pre><figcaption>Every route is a hash: <code>#home</code>, <code>#materials</code>, <code>#m/&lt;id&gt;</code>, <code>#calc/&lt;id&gt;</code>, <code>#guide</code>.</figcaption></figure>
+
+<h2 id="data">Data flow and state</h2>
+<p>The key request is the forecast. On start the app shows any saved forecast for the same place at once, then asks Open-Meteo for a fresh one. A forecast younger than 30 minutes is not fetched again unless the person taps Refresh, changes place, or the browser comes back online.</p>
+<figure class="diagram"><pre class="mermaid">
+sequenceDiagram
+  participant U as Person
+  participant A as app.js
+  participant L as localStorage
+  participant O as Open-Meteo
+  U->>A: Open Today tab
+  A->>L: Read sdh-loc and sdh-weather
+  L-->>A: Saved place and last forecast
+  A-->>U: Draw saved copy at once
+  A->>O: GET forecast, 16 days, current and daily
+  alt Service answers
+    O-->>A: JSON forecast
+    A->>L: Save as sdh-weather
+    A-->>U: Redraw with live data
+  else Offline or error
+    A-->>U: Keep saved copy, show warning and Try again
+  end
+</pre><figcaption>The saved forecast is only reused if its coordinates are within 0.01 degrees of the current place.</figcaption></figure>
+<table><thead><tr><th>State</th><th>Where it lives</th><th>Notes</th></tr></thead><tbody>
+<tr><td>Place</td><td>localStorage <code>sdh-loc</code></td><td>Name, region, lat, lon and source: typed, gps or link. A <code>?place=Name|lat|lon</code> link can set it.</td></tr>
+<tr><td>Last forecast</td><td>localStorage <code>sdh-weather</code></td><td>One entry: place, fetch time and the raw Open-Meteo JSON.</td></tr>
+<tr><td>Target moisture</td><td>localStorage <code>sdh-target</code></td><td>Default 3%. The Materials tab offers 3, 5, 8 and 10%.</td></tr>
+<tr><td>Tray area</td><td>localStorage <code>sdh-area</code></td><td>Default 36 m², used by the batch calculator.</td></tr>
+<tr><td>Search and category</td><td>In memory only</td><td>Reset on reload.</td></tr>
+<tr><td>Photo credits</td><td><code>images/credits.json</code></td><td>Fetched on start, shown under each material photo.</td></tr>
+<tr><td>App files</td><td>Cache Storage <code>sdh-v8-ios</code></td><td>Written by the service worker on the website only.</td></tr>
+</tbody></table>
+
+<h2 id="algorithm">How forecast days become drying dates</h2>
+<p>There are two halves. The first is per material and ignores the weather: how many clear, sunny days it needs to reach a moisture level. The second is per day and ignores the material: how much drying that day is worth compared with a clear reference day. The ready date comes from putting them together.</p>
+<h3>Per material: the drying curve</h3>
+<p>Each material stores its fresh moisture <code>mi</code>, safe storage moisture <code>ms</code>, the lowest moisture a solar dryer can reach <code>me</code> and the typical days to reach safe storage <code>d</code>. <code>daysTo()</code> converts these to a dry-weight basis and fits an exponential curve through "fresh at day 0" and "safe at the typical days". It then solves that curve for any target. If the target is at or below <code>me</code> it returns "can't reach". At the default 3% target, 34 of the 58 materials can't reach it; at 10% only 5 can't.</p>
+<h3>Per day: the drying factor</h3>
+<p><code>days()</code> in <code>weather.js</code> reads each forecast day's maximum temperature, mean humidity and total sunshine (shortwave radiation in MJ/m²) and works out:</p>
+<table><thead><tr><th>Value</th><th>Rule in the code</th></tr></thead><tbody>
+<tr><td>Temperature rise inside</td><td>25 °C × sunshine ÷ 22 MJ, kept between 3 and 28 °C</td></tr>
+<tr><td>Midday inside temperature</td><td>Outside maximum plus the rise</td></tr>
+<tr><td>Inside humidity</td><td>70% of outside humidity, halved for every 11 °C of rise, kept 5 to 100%</td></tr>
+<tr><td>Sun part</td><td>(sunshine ÷ 20 MJ), capped at 1.4, to the power 0.9</td></tr>
+<tr><td>Humidity part</td><td>1 − 0.008 × (humidity − 65), kept between 0.6 and 1.15</td></tr>
+<tr><td>Drying factor</td><td>Sun part × humidity part, kept between 0.1 and 1.3</td></tr>
+<tr><td>Day label</td><td>Good at 0.85 or more, Fair at 0.55 or more, otherwise Slow</td></tr>
+</tbody></table>
+<p>The app has no hard go/no-go per crop. Instead every day counts for part of a clear day, and a crop-specific heat check warns when the house is likely to run more than 2 °C above the crop's safe band in the next five days.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  F["Open-Meteo daily data<br>max temp, humidity, sunshine"] --> R["Inside rise and temperature"]
+  F --> DF["Drying factor per day<br>0.1 to 1.3"]
+  M["Material data<br>fresh, safe, lowest moisture, days"] --> K["Fit the drying curve"]
+  T["Target moisture"] --> K
+  K --> N{"Target above<br>the lowest reachable?"}
+  N -- No --> X["Can't reach"]
+  N -- Yes --> NEED["Clear days needed"]
+  NEED --> S{"After 11 am?"}
+  S -- Yes --> TOM["Start counting tomorrow"]
+  S -- No --> TOD["Start counting today"]
+  TOM --> WALK["Subtract each day's factor"]
+  TOD --> WALK
+  DF --> WALK
+  WALK --> DONE{"Used up within<br>16 days?"}
+  DONE -- Yes --> DATE["Ready date"]
+  DONE -- No --> EXT["Extend at the average factor<br>shown as about"]
+  R --> HEAT["Heat warning against<br>the crop's safe band"]
+</pre><figcaption><code>daysTo()</code> in materials.js and <code>finishDate()</code> in weather.js. Rain chance and cloud cover are fetched but do not change the factor; rain chance only appears in the day tooltip.</figcaption></figure>
+<p>The Today tab's "Best time to load" card uses the same factors: it looks at start days within the next four and picks the one whose next three days add up to the most drying. The "inside now" numbers on the hero card use a separate rule based on the current sunshine in W/m².</p>
+
+<h2 id="location">Location: device GPS or a typed town</h2>
+<p><code>appMode()</code> decides between two behaviours. It is "mobile" when the page is installed (standalone display), opened on an Android or iOS user agent, or forced with <code>data-mode="mobile"</code> or <code>?mode=mobile</code>. Otherwise it is "web". So the card's line is right with one nuance: a phone's normal browser also counts as mobile, not just the installed apps.</p>
+<ul>
+<li><strong>Web:</strong> the welcome screen asks "Where is your dry house?" and focuses a search box. Typing two or more letters searches Open-Meteo's geocoder after a short pause. A "Use my current location" button is there too.</li>
+<li><strong>Mobile:</strong> the welcome screen says "Finding your dry house" and asks the device for its position straight away. The coordinates are named with BigDataCloud's free reverse geocoder. If location fails or is refused, the same typed search appears with the reason.</li>
+<li><strong>Every later launch on mobile:</strong> if location permission is already granted, the app reads the position quietly and switches place only if the person has moved more than 3 km. It never triggers a permission prompt on its own.</li>
+</ul>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  A([Start]) --> Q{"Mode"}
+  Q -- Web --> TY["Type town"]
+  Q -- Mobile --> G["navigator.geolocation"]
+  G --> BR{"Running in"}
+  BR -- Browser --> WG["Browser geolocation"]
+  BR -- Android app --> CAP["geo-bridge.js<br>Capacitor Geolocation"]
+  BR -- iPhone app --> CL["GeoBridge<br>CoreLocation"]
+  WG --> OK{"Got a position?"}
+  CAP --> OK
+  CL --> OK
+  OK -- Yes --> RG["BigDataCloud<br>coordinates to town name"]
+  OK -- No --> TY
+  TY --> OG["Open-Meteo geocoding<br>up to 6 matches"]
+  OG --> PICK["Person picks a place"]
+  RG --> SAVE[("Save sdh-loc")]
+  PICK --> SAVE
+</pre><figcaption>The page always calls the standard <code>navigator.geolocation</code>; each native shell quietly replaces it with a native implementation.</figcaption></figure>
+
+<h2 id="modules">Key modules</h2>
+<table><thead><tr><th>File / module</th><th>Responsibility</th></tr></thead><tbody>
+<tr><td><code>index.html</code></td><td>Page shell: header tabs, place chip, place sheet (a <code>&lt;dialog&gt;</code>), the Guide template with its cross-section drawing, and links to the Kolam tokens and the M3 and iOS kits.</td></tr>
+<tr><td><code>app.js</code></td><td>State, hash router and every view: welcome, Today, Materials, material detail with an SVG drying curve, Batch calculator. Also starts the M3 or iOS kit and registers the service worker.</td></tr>
+<tr><td><code>materials.js</code></td><td>The 58 materials in 9 categories, with local names, moisture values, safe temperature band, tray loading, storage life and how-to text. <code>daysTo()</code> and <code>driedWeight()</code>.</td></tr>
+<tr><td><code>weather.js</code></td><td>Open-Meteo forecast and geocoding calls, weather cache, inside-house estimates, day factor, rating, <code>finishDate()</code>, weather icons.</td></tr>
+<tr><td><code>location.js</code></td><td>Web or mobile mode, saved place, device position, reverse geocoding, 3 km refresh rule, friendly error text.</td></tr>
+<tr><td><code>sw.js</code></td><td>Service worker: precaches the app shell, network first with cache fallback.</td></tr>
+<tr><td><code>kolam/</code></td><td>Bundled Kolam design tokens plus the Kolam M3 kit (Android look) and Kolam iOS kit (Apple look).</td></tr>
+<tr><td><code>android-app/</code></td><td>Capacitor 8 project, <code>geo-bridge.js</code> and <code>build-apk.sh</code>.</td></tr>
+<tr><td><code>tools/build-prototype.mjs</code></td><td>Builds <code>prototype/</code>: web and mobile copies, the phone-frame page, the case study and screenshots.</td></tr>
+<tr><td><code>tools/fetch-images.mjs</code>, <code>search-images.mjs</code></td><td>Pull material photos from Wikimedia Commons and write <code>images/credits.json</code>.</td></tr>
+</tbody></table>
+
+<h2 id="platforms">Platforms</h2>
+<h3>Web and PWA</h3>
+<p>In a browser the app keeps the Kolam design system, with light and dark themes. It has a web manifest (standalone, start URL <code>./#home</code>) and a service worker, so it can be installed. Once installed it switches to mobile mode for location.</p>
+<h3>Android</h3>
+<p>The Android app is a <strong>bundled</strong> Capacitor 8 app (<code>com.gopinath.solardryhouse</code>), so it works without loading the website. <code>build-apk.sh</code> copies <code>prototype/mobile/</code> and the shared photos into <code>android-app/www</code>, which is Capacitor's <code>webDir</code>. Because that copy is the mobile build, it always uses device location. The script rewrites <code>index.html</code> so photos load from next to the page and <code>geo-bridge.js</code> loads first in the head.</p>
+<p><code>geo-bridge.js</code> replaces <code>navigator.geolocation.getCurrentPosition</code> with Capacitor's Geolocation plugin. It checks and, if needed, asks for permission, tries once with the requested accuracy (10 s), then retries with high accuracy (25 s). Errors come back in the browser's normal shape, so <code>location.js</code> needs no Android code. The manifest asks for internet plus coarse and fine location. <code>MainActivity</code> is a plain Capacitor <code>BridgeActivity</code>.</p>
+<p>Inside the app the Kolam M3 kit sees the Capacitor Android platform, adds <code>html.k-android</code> and draws Material 3: top app bar, navigation bar with Today, Materials, Batch and Guide, Back on material pages, and a "Change place" action. The kit is bundled for offline use.</p>
+<h3>iPhone</h3>
+<p>The iPhone app lives in its own repo, <code>SolarDryHouse-iOS</code> (bundle id <code>com.gopinath.solar-dry-house</code>). It is a SwiftUI app with a WKWebView that loads the <strong>live site</strong>, <code>https://solar-dry-house.vercel.app/</code>. It adds <code>SolarDryHouse-iOS/1.0 Kolam-iOS/1.0</code> to the user agent and injects <code>window.KolamShell</code>, so the Kolam iOS kit adds <code>html.k-ios</code> and draws Apple HIG: large titles, a tab bar, back with a centred title, sheets and haptics. If both kits detect, iOS wins.</p>
+<p>Its <code>GeoBridge</code> answers the page's <code>getCurrentPosition</code>, <code>watchPosition</code> and <code>permissions.query</code> from CoreLocation through a WebKit message handler with replies. That means one iOS permission prompt and no second WebKit alert, and the timeout only starts once permission is granted. Other shell features: edge swipe back, outside links in Safari's in-app viewer, JavaScript alerts as iOS alerts, and a native "You're offline" screen with Try Again if the first load fails.</p>
+<h3>Portfolio prototypes</h3>
+<p><code>tools/build-prototype.mjs</code> writes web and mobile copies into <code>prototype/</code> (with the mode forced and the service worker turned off), a phone-frame page that embeds the mobile copy with <code>allow="geolocation"</code>, and a case-study page. The <code>prototype/</code> folder is committed and served from the live site.</p>
+
+<h2 id="sources">Data sources and APIs</h2>
+<table><thead><tr><th>Source</th><th>Used for</th><th>Licence / key</th></tr></thead><tbody>
+<tr><td>Open-Meteo Forecast API</td><td>Current conditions and 16 daily values: weather code, max and min temperature, mean humidity, sunshine total, rain chance, cloud cover, sunrise, sunset</td><td>Free, no key</td></tr>
+<tr><td>Open-Meteo Geocoding API</td><td>Typed town and village search</td><td>Free, no key</td></tr>
+<tr><td>BigDataCloud reverse-geocode-client</td><td>Town name for GPS coordinates</td><td>Free client endpoint, no key</td></tr>
+<tr><td>Wikimedia Commons</td><td>Material photos, fetched once by the tools scripts and stored in <code>images/</code></td><td>Per-photo licence and author in <code>credits.json</code></td></tr>
+<tr><td><code>materials.js</code></td><td>Moisture, temperature, days and how-to for each material</td><td>Typical guide values written into the app, not lab measurements</td></tr>
+<tr><td>Google Fonts</td><td>Lato</td><td>Free</td></tr>
+</tbody></table>
+
+<h2 id="quality">Offline, performance, privacy and accessibility</h2>
+<h3>Service worker caching</h3>
+<p><code>sw.js</code> (cache <code>sdh-v8-ios</code>) precaches the shell: the page, CSS, the four JS modules, the Kolam kits, manifest, icons and the photo credits. Every same-origin and Google Fonts request goes to the network first, and each good answer is copied into the cache, so photos are cached as they are viewed. When the network fails it answers from the cache. Weather and geocoding calls are left alone, and the app falls back to the forecast saved in localStorage, marked "saved copy". A new version clears old caches on activate.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  REQ["GET request"] --> O{"Own site or<br>Google Fonts?"}
+  O -- No --> NET["Straight to network<br>weather and geocoding"]
+  O -- Yes --> TRY["Try the network"]
+  TRY -- OK --> PUT["Copy into cache sdh-v8-ios"] --> RES["Answer"]
+  TRY -- Fails --> CM["Answer from cache"]
+  NET -- Fails --> LSW["app.js shows the saved<br>forecast from localStorage"]
+</pre><figcaption>Network first, so new versions show at once; the cache keeps the website usable offline.</figcaption></figure>
+<p>The service worker is not registered in the prototype builds, so the Android app does not use one. It does not need it, because its files ship inside the APK. The iPhone app loads the live site; whether WKWebView keeps the service worker there is not something the code controls, so offline use on iPhone after a failed first load is not promised.</p>
+<h3>Performance</h3>
+<p>No framework and no bundler: four small ES modules and one stylesheet. Photos are lazy-loaded. Views are plain template strings. Typing in a search box is never interrupted by a weather refresh, because only the Today and detail pages redraw when new weather arrives.</p>
+<h3>Privacy</h3>
+<p>There is no account and no analytics code. The place stays in localStorage on the device. The coordinates go to Open-Meteo for the forecast and, for GPS places, to BigDataCloud for the town name. Typed search text goes to Open-Meteo's geocoder. Google sign-in was removed in an earlier commit.</p>
+<h3>Accessibility</h3>
+<p>The place picker is a native <code>&lt;dialog&gt;</code>. Filter chips and segmented buttons use <code>aria-pressed</code>, the current tab uses <code>aria-current</code>, batch results sit in an <code>aria-live</code> region, and the drying curve and Guide drawing have text labels. Animations only run when the person has not asked for reduced motion.</p>
+
+<h2 id="deploy">Build and deploy</h2>
+<p>The website has no build step. A push to <code>main</code> on GitHub deploys it to Vercel; there is no <code>vercel.json</code>. <code>.vercelignore</code> keeps <code>android-app</code>, <code>prototype-src</code>, <code>tools</code> and Markdown files off the site. The prototype pages are rebuilt by hand with <code>node tools/build-prototype.mjs</code> before committing. The APK is rebuilt by hand with <code>build-apk.sh</code>.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart LR
+  SRC["Source files<br>index.html, app.js, modules"] --> GH["GitHub main"]
+  SRC --> BP["build-prototype.mjs"]
+  BP --> PR["prototype/<br>web, mobile, case study"]
+  PR --> GH
+  GH --> V["Vercel"] --> LIVE["solar-dry-house.vercel.app"]
+  LIVE --> IOS["iPhone app loads it"]
+  PR --> APK["build-apk.sh<br>copy to www, cap sync, Gradle"]
+  APK --> REL["GitHub release v1.0.0<br>solar-dry-house.apk"]
+</pre><figcaption>The APK download link is <code>releases/latest/download/solar-dry-house.apk</code>. It is a debug build.</figcaption></figure>
+
+<h2 id="limits">Known limits and next steps</h2>
+<ul>
+<li>The drying figures are typical guide values and the inside temperature and humidity are estimates. Nothing has been checked against a real dryer. The app says so.</li>
+<li>The day factor ignores rain chance, cloud cover and wind; sunshine total already carries most of the cloud effect.</li>
+<li>Only one forecast is saved, for the latest place.</li>
+<li>The Android bridge does not replace <code>navigator.permissions.query</code>, so the quiet 3 km refresh depends on the WebView reporting the permission as granted. This has not been confirmed from the code alone.</li>
+<li>The Android APK is a debug build on a GitHub release; the iPhone app runs from Xcode or the simulator and is not on TestFlight or the App Store.</li>
+<li>The iPhone app needs the internet for its first load, unlike the bundled Android app.</li>
+<li>There are no automated tests.</li>
+</ul>
+
+<footer>Written from the source code on 17 November 2026. Source: github.com/tgopinath/solar-dry-house</footer>
+</main></body></html>

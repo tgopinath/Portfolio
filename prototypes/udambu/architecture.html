@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Udambu architecture</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Rajdhani:wght@600;700&display=swap">
+<link rel="stylesheet" href="../_arch/arch.css">
+<script type="module" src="../_arch/arch.js"></script>
+</head>
+<body><main class="wrap">
+<div class="kicker">Architecture</div>
+<h1>Udambu (உடம்பு)</h1>
+<p class="lead">Udambu is a human-body atlas for adults. Each body part has a real 3D model you can turn, a plain-English summary and a fuller anatomy text, key figures, a four-step animation of how it works, facts, care tips and related conditions. There is also a library of common conditions, a teaching quiz, read-aloud for every line, and "View in your room" augmented reality. The main engineering idea: a static app with no build step and no backend. All content lives in plain JavaScript data files, and the heavy work (choosing 3D models, converting them for AR, recording the voice) is done once, offline, by scripts in <code>tools/</code>.</p>
+<div class="glance">
+  <div><b>Platforms</b><span>Web PWA, Android app (Capacitor, bundled), iPhone app (SwiftUI WKWebView, bundled)</span></div><div><b>Stack</b><span>Vanilla JS, no framework or bundler, Kolam CSS, Sketchfab Viewer API, model-viewer</span></div>
+  <div><b>Data</b><span>Static JS data files; small preferences in localStorage; no server, no accounts</span></div><div><b>Hosting</b><span>Vercel static site (git-connected), APK on GitHub Releases</span></div>
+</div>
+<nav class="toc" aria-label="On this page"><a href="#system">System</a><a href="#flow">User flow</a><a href="#data">Data flow</a><a href="#modules">Modules</a><a href="#platforms">Platforms</a><a href="#sources">Data sources</a><a href="#quality">Offline, privacy, accessibility</a><a href="#deploy">Build &amp; deploy</a><a href="#limits">Limits &amp; next</a></nav>
+
+<h2 id="system">System architecture</h2>
+<p>One <code>index.html</code> loads the data files and then <code>app.js</code> as ordinary scripts, in order. <code>app.js</code> is a small hash router that draws each page into <code>&lt;main id="app"&gt;</code>. The 3D models are not stored in the app: each one is a Sketchfab embed, driven through Sketchfab's Viewer API. The AR models are the exception: they are prepared files in <code>ar/</code>, because AR viewers need a local or downloadable file.</p>
+<p>The same web files run in three places. In a browser they keep the Kolam design system. Inside the Android app the Kolam M3 kit switches on Material Design 3, and inside the iPhone app the Kolam iOS kit switches on the Apple HIG look. Both phone apps carry a copy of the web files.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  subgraph UI["Client UI"]
+    IDX["index.html"] --> APP["app.js router and pages"]
+    APP --> DEMO["demos.js animations"]
+    APP --> VO["voice.js read-aloud"]
+    APP --> ARS["AR sheet or native hand-off"]
+  end
+  subgraph DATA["Bundled data files"]
+    D1["parts.js and illnesses.js"]
+    D2["quiz.js, models.js, ar.js"]
+    D3["audio clips, img posters, ar models"]
+  end
+  subgraph ST["State on the device"]
+    LS["localStorage be.*"]
+    SW["Service worker cache"]
+  end
+  subgraph EXT["External services"]
+    SF["Sketchfab Viewer API"]
+    GSV["Google Scene Viewer"]
+  end
+  subgraph NAT["Native shells"]
+    AND["Android, Capacitor 8"]
+    IOS["iPhone, SwiftUI WKWebView"]
+  end
+  subgraph HOST["Hosting"]
+    V["Vercel, udambu.vercel.app"]
+  end
+  DATA --> APP
+  APP --> LS
+  APP --> SF
+  ARS --> GSV
+  V --> IDX
+  V --> SW
+  AND --> IDX
+  IOS --> IDX
+  GSV -. "fetches glb" .-> V
+</pre><figcaption>Everything is static. The only network calls are to Sketchfab for the live 3D, and, on Android AR, from Google's Scene Viewer back to the published site.</figcaption></figure>
+
+<h2 id="flow">Main user flow</h2>
+<p>The core job is: pick a body system, open a part, and understand it. From any part you can go to its conditions, play its animation, hear it read aloud, or place it on the floor in AR.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  S(["Open Udambu"]) --> H["Home: full-body 3D model"]
+  H --> SYS["Pick a body system"]
+  SYS --> C["Part cards for that system"]
+  C --> P["Part page"]
+  P --> T3["Turn the 3D model"]
+  P --> HOW["How it works: 4-step animation"]
+  P --> FX["Facts and care tips"]
+  P --> ILL["Related condition page"]
+  P --> AR["View in your room"]
+  P --> L["Listen"]
+  ILL --> P2["Affected parts"]
+  P2 --> P
+</pre><figcaption>The bottom tabs (Body, Parts, Health, Quiz) are the four roots. Part and condition pages are deep pages with a Back button.</figcaption></figure>
+
+<h3>Quiz flow</h3>
+<p>The Body quiz picks 10 questions from <code>quiz.js</code>: 5 "which part does this", 2 "name the part in the picture" and 3 health-literacy questions with text answers. After every answer a lesson card explains the answer, with the part's picture, a "Turn in 3D" button, Learn more and, when the part has one, AR. A second game, "What does this?", shows a part's animation and asks you to pick the part.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  Q0(["Start quiz"]) --> PICK["Draw 5 + 2 + 3 questions, shuffle"]
+  PICK --> ASK["Ask question, optional read-aloud"]
+  ASK --> ANS["Tap an answer"]
+  ANS --> LES["Lesson card: correct or the right answer, explained"]
+  LES --> MORE{"10 done?"}
+  MORE -- No --> ASK
+  MORE -- Yes --> SC["Score out of 10, best kept in localStorage"]
+</pre></figure>
+
+<h2 id="data">Data flow and state</h2>
+<p>A part page shows a still poster image (<code>img/models/&lt;key&gt;.jpg</code>) at once. The Sketchfab script is loaded only once, the first time a page has a model. The iframe sits on top of the poster and is faded in only when Sketchfab fires <code>viewerready</code>, so the reader never sees a loading screen. If the Viewer API fails, the iframe falls back to the plain embed URL and shows after four seconds.</p>
+<figure class="diagram"><pre class="mermaid">
+sequenceDiagram
+  participant U as Reader
+  participant R as app.js router
+  participant D as parts.js and models.js
+  participant S as Sketchfab
+  U->>R: tap a part card
+  R->>D: look up part and model uid
+  R->>U: page with poster image and hidden iframe
+  R->>S: load viewer script once
+  S-->>R: Sketchfab client ready
+  R->>S: init model uid, autospin, no UI
+  S-->>R: viewerready
+  R->>U: fade in the live 3D model
+</pre><figcaption>mountSketchfab in app.js. Screenshot runs with a shot= query skip the live model and keep the poster.</figcaption></figure>
+
+<h3>Read-aloud</h3>
+<p>Every readable line has a stable id such as <code>heart-say</code> or <code>quiz-ok-12</code>. If the id is in <code>audio/clips.js</code>, the recorded clip plays, so the voice sounds the same on every phone. Otherwise the device's own speech synthesis reads the text. Tapping the same button again stops it. Pages do not read themselves aloud unless the reader turns auto read-aloud on; Listen buttons always work.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  B["Listen tapped, id and text"] --> K{"id in VOICE_CLIPS?"}
+  K -- Yes --> A["Play audio id.m4a"]
+  K -- No --> SP["Device speech, en-IN, rate 0.9"]
+  A -- "play fails" --> SP
+</pre></figure>
+
+<table><thead><tr><th>Where</th><th>Key</th><th>What it holds</th></tr></thead><tbody>
+<tr><td>localStorage</td><td><code>be.muted</code></td><td>Auto read-aloud off or on (off by default)</td></tr>
+<tr><td>localStorage</td><td><code>be.homeSys</code></td><td>Body system last chosen on Home</td></tr>
+<tr><td>localStorage</td><td><code>be.sickFilter</code></td><td>Conditions filter: all, infections, inside the body, injuries</td></tr>
+<tr><td>localStorage</td><td><code>be.best</code></td><td>Best score per game (<code>quiz</code>, <code>which</code>)</td></tr>
+<tr><td>sessionStorage</td><td><code>be.tab</code></td><td>Last tab on a part page (in the current working copy, which splits the part page into tabs)</td></tr>
+<tr><td>sessionStorage</td><td><code>k-app-mode</code>, <code>kolam.app</code></td><td>Forced app look from <code>?app=android</code>, <code>?app=ios</code> or <code>?app=web</code> (set by the Kolam kits)</td></tr>
+<tr><td>Cache Storage</td><td><code>udambu-v4-ios</code></td><td>Service worker cache of same-origin GET responses (website only)</td></tr>
+<tr><td>Static files</td><td>JS data, <code>audio/</code>, <code>img/</code>, <code>ar/</code></td><td>All content. Nothing is written to a server.</td></tr>
+</tbody></table>
+
+<h2 id="modules">Key modules</h2>
+<table><thead><tr><th>File / module</th><th>Responsibility</th></tr></thead><tbody>
+<tr><td><code>index.html</code></td><td>Top bar, <code>&lt;main id="app"&gt;</code>, bottom tab bar; loads the kits, the data files and <code>app.js</code> in order. Forces the dark theme.</td></tr>
+<tr><td><code>app.js</code></td><td>App-mode detection, icons, hash router (8 routes), every page, Sketchfab mounting, AR, quiz games, simple Web Audio tones, Android Back handling, service worker registration.</td></tr>
+<tr><td><code>parts.js</code></td><td>11 body systems and the parts. Each part has name, anatomical term, system, location, key figures, summary, fuller text, four "how" steps, facts, care tips, related conditions and its demo.</td></tr>
+<tr><td><code>illnesses.js</code></td><td>49 conditions (19 infections, 25 conditions of the body, 5 injuries) with overview, cause, symptoms, diagnosis and treatment, prevention, when to see a doctor, and the parts affected.</td></tr>
+<tr><td><code>quiz.js</code></td><td>86 questions: 46 pick-the-part, 18 name-the-picture, 22 health-literacy questions with an explanation each.</td></tr>
+<tr><td><code>models.js</code></td><td>Sketchfab model per part (uid, title, author, licence). <code>body</code> is the full-body model on Home.</td></tr>
+<tr><td><code>ar.js</code></td><td>The 42 AR-ready models (41 parts plus the Home skeleton) with credits.</td></tr>
+<tr><td><code>demos.js</code></td><td>31 SVG animations using SMIL. Each loops for 8 seconds in four 2-second steps that match the part's four "how" captions.</td></tr>
+<tr><td><code>voice.js</code> + <code>audio/clips.js</code></td><td>Plays recorded clips, falls back to device speech.</td></tr>
+<tr><td><code>sw.js</code>, <code>manifest.webmanifest</code></td><td>Offline cache and install data for the website.</td></tr>
+<tr><td><code>vendor/</code></td><td>Kolam tokens and CSS, Kolam M3 kit, Kolam iOS kit, model-viewer, Lato fonts (in <code>fonts/</code>).</td></tr>
+<tr><td><code>tools/</code></td><td>Offline scripts: model search, AR conversion, voice recording, icons, screenshots. Not shipped.</td></tr>
+</tbody></table>
+<p>The part page uses <code>demoSVG(p.demo)</code> and reads the SVG clock with <code>getCurrentTime()</code> on every animation frame to show which of the four steps is playing. Step buttons jump with <code>setCurrentTime()</code>, and pause uses <code>pauseAnimations()</code>. Because it is plain SVG with SMIL, it runs the same in browsers, Android WebView and iOS WKWebView.</p>
+
+<h3>Augmented reality per platform</h3>
+<p>"View in your room" is offered only for parts listed in <code>ar.js</code>. Each platform uses its own native AR viewer, so the app has no AR code of its own beyond the hand-off.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  T["View in your room"] --> W{"Which app mode?"}
+  W -- "iPhone app" --> I1["webkit message ar, file ar/key.usdz"]
+  I1 --> I2["Swift: QLPreviewController with ARQuickLookPreviewItem"]
+  I2 --> I3["AR Quick Look places the USDZ from the app bundle"]
+  W -- "Android app" --> A1["intent URL to Scene Viewer"]
+  A1 --> A2["MainActivity catches intent, starts ARCore Scene Viewer"]
+  A2 --> A3["Scene Viewer downloads glb from udambu.vercel.app"]
+  A2 -. "no ARCore" .-> A4["Google app, then browser fallback URL"]
+  W -- "Browser" --> B1["Load model-viewer script on first use"]
+  B1 --> B2["Sheet with ar/key.glb, ios-src usdz"]
+  B2 --> B3["WebXR, Scene Viewer or Quick Look on phones; turn and zoom on desktop"]
+</pre><figcaption>The Android app does not ship the AR files; Scene Viewer fetches the published copy. The iPhone app ships only the USDZ files; the website serves both.</figcaption></figure>
+
+<h2 id="platforms">Platforms</h2>
+<table><thead><tr><th>Platform</th><th>How it is built</th><th>Look</th></tr></thead><tbody>
+<tr><td>Web / PWA</td><td>Static files on Vercel. Service worker registered only on https and outside the phone apps.</td><td>Kolam design system, dark anatomy theme, Lato.</td></tr>
+<tr><td>Android</td><td>Capacitor 8 shell in <code>android-wrappers/udambu</code>, app id <code>com.gopinath.udambu</code>, min SDK 24, target SDK 36. <strong>Bundled</strong>: <code>sync-web.sh</code> copies the web files into <code>www/</code> (without <code>ar/</code>, <code>tools/</code>, <code>sw.js</code>) and builds a debug APK. The WebView user agent gets <code>Udambu-Android</code>. A custom <code>BridgeWebViewClient</code> in <code>MainActivity</code> turns <code>intent://</code> links into Android intents for Scene Viewer.</td><td>Material Design 3 from the Kolam M3 kit (<code>html.k-android</code>): app bar, navigation bar with four destinations, Back, M3 colours from <code>#0a8fc7</code>. The kit hides the web top bar and tab bar.</td></tr>
+<tr><td>iPhone</td><td>SwiftUI app in <code>Udambu-iOS</code> (iOS 17+) with a WKWebView that loads the bundled <code>web/</code> folder from the file system. <code>sync-web.sh</code> copies the web files (without <code>*.glb</code>) and builds for the simulator. It injects <code>window.KolamShell</code>, sets the UA token <code>Udambu-iOS</code>, handles <code>haptic</code> and <code>ar</code> messages, opens outside links in Safari's in-app viewer, and plays voice even with the silent switch on.</td><td>Apple HIG from the Kolam iOS kit (<code>html.k-ios</code>): large titles, Liquid Glass tab bar, back button with centred title, haptics.</td></tr>
+</tbody></table>
+<p>How the look is chosen: both kit scripts run in <code>&lt;head&gt;</code> before first paint. The M3 kit adds <code>k-android</code> in the Capacitor Android app, an Android WebView or an installed Android PWA. The iOS kit adds <code>k-ios</code> when it sees the shell. <code>app.js</code> then adds <code>app</code> plus <code>ios</code> or <code>android</code>, and iOS wins if both match. In any ordinary browser neither kit changes anything. <code>?app=android</code>, <code>?app=ios</code> and <code>?app=web</code> force a look for testing.</p>
+
+<h2 id="sources">Data sources and APIs</h2>
+<table><thead><tr><th>Source</th><th>Used for</th><th>Licence / key</th></tr></thead><tbody>
+<tr><td>Sketchfab Viewer API 1.12.1</td><td>The live 3D model on Home, every part page and quiz lessons</td><td>No key. Each model is shown in Sketchfab's own player with its author and licence credited on the page. Licences vary per model (CC Attribution, Standard, Editorial and others, listed in <code>models.js</code>).</td></tr>
+<tr><td>Sketchfab search API</td><td>Finding candidate models offline (<code>tools/find3d.py</code>, <code>tools/find-ar.py</code>)</td><td>No key, used only by the tools</td></tr>
+<tr><td>Objaverse mirror of Sketchfab models</td><td>Source files for the AR models</td><td>Only openly licensed downloadable models; the 42 chosen are 41 CC Attribution and 1 CC Attribution-ShareAlike, credited in the AR sheet</td></tr>
+<tr><td>Google Scene Viewer (ARCore)</td><td>AR in the Android app</td><td>No key; needs Google Play Services for AR or the Google app</td></tr>
+<tr><td>Apple AR Quick Look</td><td>AR in the iPhone app and iPhone Safari</td><td>Built into iOS</td></tr>
+<tr><td>model-viewer (vendored)</td><td>The web AR sheet</td><td>Apache 2.0, loaded only when needed</td></tr>
+<tr><td>macOS voice "Samantha"</td><td>Recorded read-aloud clips</td><td>Generated locally with <code>say</code> and <code>afconvert</code></td></tr>
+<tr><td>WHO and NHS guidance</td><td>Basis for the health-literacy quiz and condition text</td><td>Written as general information, not medical advice</td></tr>
+</tbody></table>
+
+<h2 id="quality">Offline, performance, privacy and accessibility</h2>
+<p><strong>Offline.</strong> On the website a service worker serves from cache first and refreshes the cache in the background (stale-while-revalidate) for same-origin GET requests. The phone apps carry their files, so text, pictures, animations and voice work offline. The live 3D needs the internet in every version; the poster image stays when it is offline. Android AR also needs the internet, because Scene Viewer downloads the model.</p>
+<p><strong>Performance.</strong> No framework and no bundler. The Sketchfab script loads once, only when a page has a model. model-viewer (about 1 MB) loads only when someone opens the AR sheet. Card images are lazy-loaded JPEG posters. AR models are cut to about 80,000 triangles and 1024 px textures (the 42 GLB files total about 63 MB, the USDZ files about 56 MB) and are downloaded only when used.</p>
+<p><strong>Privacy.</strong> No accounts, no analytics code in the app, no server. Preferences stay in the browser. Sketchfab embeds are set with <code>dnt: 1</code>. The only third parties are Sketchfab (3D) and, on Android AR, Google's Scene Viewer.</p>
+<p><strong>Accessibility.</strong> Every line can be heard. Icon buttons have labels; tabs use <code>role="tab"</code> and <code>aria-selected</code>; the current tab has <code>aria-current</code>; toasts use <code>aria-live</code>. The AR sheet is a labelled dialog that closes with Escape. The speaking animation stops under reduced motion. On iPhone the shell passes Reduce Transparency and Bold Text settings to the iOS kit. Not verified from code: full keyboard and screen-reader testing of the 3D iframes.</p>
+
+<h2 id="deploy">Build and deploy</h2>
+<p>There is no build step for the website. A push to <code>main</code> on GitHub makes Vercel publish the folder as it is. The phone apps are rebuilt by hand with each shell's <code>sync-web.sh</code>. The Android APK is uploaded to the GitHub release so the portfolio's download link stays the same.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  Dev["udambu folder"] --> GH["GitHub tgopinath/udambu, main"]
+  GH --> V["Vercel builds on push"]
+  V --> Web["udambu.vercel.app"]
+  Dev --> SA["Android sync-web.sh"]
+  SA --> CAP["npx cap sync, Gradle assembleDebug"]
+  CAP --> APK["udambu.apk on GitHub Releases"]
+  Dev --> SI["iOS sync-web.sh"]
+  SI --> XC["xcodebuild for the simulator"]
+  XC --> APP["Udambu.app"]
+</pre></figure>
+
+<h3>Asset pipeline</h3>
+<p>The tools run on the developer's Mac. Nothing here runs in the app.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  QJ["tools/queries.json, search terms per part"] --> F3["find3d.py: Sketchfab search, contact sheets"]
+  F3 --> PICK1["Pick by eye"]
+  PICK1 --> MJ["models.js and img/models posters"]
+  QJ --> FA["find-ar.py: downloadable, open licence, in Objaverse"]
+  FA --> PICK2["Pick by eye"]
+  PICK2 --> SRC["ar-sources.json and source glb files"]
+  SRC --> ARM["ar-models.mjs: glTF-Transform"]
+  ARM --> GLB["ar/key.glb, 80k triangles, on the floor"]
+  GLB --> ARU["ar-usdz.mjs: three.js USDZExporter, usdcrush"]
+  ARU --> USDZ["ar/key.usdz"]
+</pre><figcaption>ar-models.mjs drops unwanted nodes, converts old spec-gloss materials, welds and simplifies with meshoptimizer, turns opaque textures into 1024 px JPEG, and scales each model to a set height (0.6 m by default, 1.75 m for the skeleton) standing on the floor.</figcaption></figure>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  TXT["parts.js, illnesses.js, quiz.js"] --> VM["voice.mjs builds every line with an id"]
+  VM --> DIFF{"Text changed or clip missing?"}
+  DIFF -- Yes --> SAY["say -v Samantha, then afconvert to AAC"]
+  SAY --> M4A["audio/id.m4a"]
+  DIFF -- No --> KEEP["Keep the clip"]
+  VM --> CJ["audio/clips.js list of ids"]
+</pre><figcaption>voice.mjs keeps a record of the last text per id in .work/voice.json, so only new or changed lines are recorded again, and deletes clips that no longer have a line.</figcaption></figure>
+<p>Other tools: <code>native-icons.py</code> renders <code>icon.svg</code> into the iPhone and Android icons and splash screens; <code>shots.mjs</code> and <code>snap.mjs</code> take headless Chrome screenshots for the portfolio.</p>
+
+<h2 id="limits">Known limits and next steps</h2>
+<ul>
+<li>Work in progress at the time of writing: the working copy has 63 parts and 64 Sketchfab models, while the last commit has 49 parts and 50 models. The working copy also splits the part page into tabs (Overview, How it works, Facts, Health) and adds "Surprising facts" to Home. This document describes the working copy.</li>
+<li>Voice clips exist for the parts that were there when <code>voice.mjs</code> last ran; the 14 newer parts fall back to device speech until it runs again. <code>clips.js</code> still lists a few lines from older games (for example the layer names) that the app no longer uses.</li>
+<li>22 parts have no AR model (no clean, openly licensed model was found, for example skin, tongue, muscles, spleen).</li>
+<li>Real AR has not been tested on a device from this code: the iOS Simulator has no ARKit and the arm64 Android emulator fails with ARCore.</li>
+<li>Android AR depends on the published site, because Scene Viewer downloads the GLB from <code>udambu.vercel.app</code>.</li>
+<li>The live 3D depends on Sketchfab being reachable; some model licences are Sketchfab Standard or Editorial, which allow viewing in the Sketchfab player but not downloading.</li>
+<li>The tools contain fixed paths from an older folder layout (<code>~/Documents/kanal</code>, <code>~/Documents/Udambu-iOS</code>); they need updating before the AR and icon scripts run again.</li>
+<li>The Android build is a debug APK (version 1.0); the iPhone app installs only on simulators or through TestFlight.</li>
+<li><code>app.js</code> still contains an unused <code>confetti()</code> helper.</li>
+</ul>
+
+<footer>Written from the source code on 17 November 2026. Source: <a href="https://github.com/tgopinath/udambu">github.com/tgopinath/udambu</a> (iPhone shell: github.com/tgopinath/Udambu-iOS)</footer>
+</main></body></html>

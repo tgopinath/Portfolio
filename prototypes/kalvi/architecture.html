@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kalvi architecture</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Rajdhani:wght@600;700&display=swap">
+<link rel="stylesheet" href="../_arch/arch.css">
+<script type="module" src="../_arch/arch.js"></script>
+<style>td code{overflow-wrap:anywhere}</style>
+</head>
+<body><main class="wrap">
+<div class="kicker">Architecture</div>
+<h1>Kalvi (கல்வி)</h1>
+<p class="lead">Kalvi is a calm learning app for children aged 3 to 10, with Maths, English, Science and World, and the whole interface in English or Tamil. The main idea is one shared practice engine: every question is generated from a skill, a level and a seed, every answer is followed by a lesson card, and every miss goes into a spaced review queue. Eighteen games and four subjects plug into that engine through a small module contract. There is no build step and no backend of its own. Progress stays on the device, with an optional Google backup for grown-ups on the web.</p>
+<div class="glance">
+  <div><b>Platforms</b><span>Web PWA, Android (bundled Capacitor app, works offline), iPhone (SwiftUI WKWebView shell)</span></div><div><b>Stack</b><span>Plain HTML, CSS and JavaScript (38 IIFE modules plus one ES module), Kolam design system, no framework</span></div>
+  <div><b>Data</b><span>180 generated skills, 3,251 recorded voice clips, vetted Wikimedia photos, bundled TopoJSON maps</span></div><div><b>Hosting</b><span>Vercel project <code>kalvi-learn</code>, static files, deployed on every push to <code>main</code></span></div>
+</div>
+<nav class="toc" aria-label="On this page"><a href="#system">System</a><a href="#flow">User flow</a><a href="#data">Data flow</a><a href="#modules">Modules</a><a href="#platforms">Platforms</a><a href="#sources">Data sources</a><a href="#quality">Offline, privacy, accessibility</a><a href="#deploy">Build &amp; deploy</a><a href="#limits">Limits &amp; next</a></nav>
+
+<h2 id="system">System architecture</h2>
+<p><code>index.html</code> loads the Kolam stylesheets (local copies in <code>kolam/</code>), one CSS file per game, and 38 classic scripts in a fixed order. Each script is an IIFE that sets one global, such as <code>I18N</code>, <code>Store</code>, <code>Engine</code> or <code>MATHS</code>. <code>app.js</code> is the shell: it owns the hash router, the header, the subject pages and the Grown-ups area. The last script, <code>backup.js</code>, is the only ES module, because it imports the shared Firebase config.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  subgraph OPEN["Ways to open it"]
+    BR["Any browser"]
+    AND["Android app<br>bundled web files"]
+    IOS["iPhone app<br>SwiftUI WKWebView"]
+  end
+  subgraph HOST["Hosting"]
+    V["Vercel kalvi-learn<br>static files + audio"]
+  end
+  subgraph UI["Client UI"]
+    IDX["index.html<br>38 scripts in order"] --> APP["app.js<br>hash router + screens"]
+    APP --> ENG["engine.js<br>rounds, hints, lesson cards"]
+    ENG --> SUBJ["Subject modules<br>maths, english, science, gk, geo"]
+    APP --> GAMES["Game modules<br>18 games"]
+  end
+  BR --> V
+  IOS --> V
+  V --> IDX
+  AND --> IDX
+</pre><figcaption>One static site. The iPhone app loads the live URL; the Android app ships the same files inside the APK.</figcaption></figure>
+<p>Around the engine sit the services every module shares: strings, storage, voice, photos and the 3D renderer. Only three things leave the device: Wikimedia images and clips, one Open-Meteo weather call, and the optional Firebase backup.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart LR
+  APP["app.js + engine.js"] --> SVC
+  APP --> ST
+  APP --> EXT
+  subgraph SVC["Shared services"]
+    direction TB
+    I18N["i18n.js<br>EN and Tamil pairs"]
+    VOICE["voice.js + clips.js"]
+    R3["r3.js + vis.js + sims.js<br>SVG pictures"]
+  end
+  subgraph ST["State on the device"]
+    direction TB
+    LS["localStorage kalvi.v1"]
+    IDB["IndexedDB kalvi-photos"]
+    SW["sw.js caches"]
+  end
+  subgraph EXT["Outside services"]
+    direction TB
+    WM["Wikimedia Commons"]
+    OM["Open-Meteo"]
+    FB["Firebase gopinath-apps<br>optional backup"]
+  end
+</pre><figcaption>Shared services, device state and the three outside services.</figcaption></figure>
+
+<h2 id="flow">Main user flow</h2>
+<p>The core job is a short daily practice round. On first run there is no profile, so the router sends the child (or a grown-up) to the profile form, which asks for a name and an age. The age picks a row in the per-year table in <code>age.js</code>: how many answer choices to show, how long a round is, whether text is read aloud automatically, and which topics are open.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  S(["Open Kalvi"]) --> P{"Any profile?"}
+  P -- No --> NEW["Profile form<br>name + age"]
+  NEW --> HOME
+  P -- Yes --> HOME["Today<br>warm-up, review, continue"]
+  HOME --> PICK{"Choose"}
+  PICK --> WARM["Daily warm-up<br>mix of all subjects"]
+  PICK --> TOPIC["Subject, then topic<br>lesson page"]
+  PICK --> GAME["A game"]
+  WARM --> ROUND
+  TOPIC --> ROUND
+  GAME --> ROUND
+  ROUND["Engine round<br>question, Listen, hints"] --> CHECK{"Right?"}
+  CHECK -- Yes --> CARD["Lesson card"]
+  CHECK -- No --> MISS["Lesson card<br>item into review queue"]
+  CARD --> MORE{"More items?"}
+  MISS --> MORE
+  MORE -- Yes --> ROUND
+  MORE -- No --> SUM["Summary, stars"]
+</pre><figcaption>Every route to practice ends in the same engine round.</figcaption></figure>
+<p>A topic round has 5 to 10 items depending on age. <code>mix()</code> in <code>app.js</code> puts up to two due reviews from the topic first, then picks skills weighted towards low mastery, and slips in one item from another topic the child has already practised. The warm-up takes one or two items from each subject, including any due review.</p>
+
+<h3>The practice engine</h3>
+<p>The distinctive mechanism is that questions are not stored, they are generated. A skill is registered with <code>Engine.skill({ id, subject, topic, bands, gen })</code>. <code>gen(level, rng)</code> gets a seeded random generator (xorshift in <code>engine.js</code>), so the same skill, level and seed always gives the same question. That is what lets the review queue keep only <code>{skill, lvl, seed}</code> for a missed item and rebuild the exact question days later.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  ITEM["Item<br>skill, level, seed"] --> GEN["skill.gen with seeded RNG"]
+  GEN --> Q["Question<br>num, choice, tiles or custom"]
+  Q --> ANS["Child answers"]
+  ANS --> REC["Store.record"]
+  REC --> LVL["Adaptive level<br>3 right in a row: up<br>2 misses: down"]
+  REC --> MAS["Mastery<br>weighted running accuracy"]
+  REC --> BOX["Leitner box<br>0, 1, 2, 4, 8, 16 days"]
+  BOX --> DUE["Due list"]
+  DUE --> ITEM
+</pre><figcaption>The loop that makes review possible without storing any question text.</figcaption></figure>
+<p>Mastery moves further on harder levels (the weight is 0.25 plus 0.1 per level above 1). A skill counts as mastered at 85% mastery with at least 8 answers. A miss puts the item into box 0, due today; each later right answer moves it up a box, and it leaves the queue after the last box.</p>
+
+<h2 id="data">Data flow and state</h2>
+<p>Everything a child does is written to one localStorage key, <code>kalvi.v1</code>, through <code>Store.save()</code>. Store listeners fire on every save, and that is the only hook the backup needs. The sequence below shows an answer being saved while a grown-up has Google backup switched on in the web app.</p>
+<figure class="diagram"><pre class="mermaid">
+sequenceDiagram
+  participant C as Child
+  participant E as engine.js
+  participant S as store.js
+  participant L as localStorage
+  participant B as backup.js
+  participant F as Firestore
+  C->>E: Check answer
+  E->>S: record skill, item, correct
+  S->>S: level, mastery, Leitner box, streak day
+  S->>L: write kalvi.v1
+  S-->>B: change listener
+  B->>B: wait 2.5 s for more changes
+  B->>F: setDoc users/uid/apps/kalvi
+  F-->>B: saved
+</pre><figcaption>Backup is a debounced copy of the whole store. Children never see a sign-in.</figcaption></figure>
+<p>On the first sign-in, <code>backup.js</code> reads the cloud copy and calls <code>Store.mergeIn()</code>. Profiles are matched by id and the one with the newer <code>updated</code> time wins, so two devices can be merged without losing a child.</p>
+<div class="table-scroll" style="overflow-x:auto"><table><thead><tr><th>Where</th><th>What lives there</th></tr></thead><tbody>
+<tr><td><code>localStorage kalvi.v1</code></td><td>All profiles: name, age, band, colour, per-subject skills (level, mastery, counts), review queue, lessons seen, practice days, last 60 sessions, settings, and small per-module extras such as stickers and the lab notebook</td></tr>
+<tr><td><code>localStorage kalvi.lang</code>, <code>kalvi.sound</code>, <code>kalvi.mani</code>, <code>kalvi.vid.cc</code></td><td>Language, sound on or off, the Mani narrator on or off, video caption preference</td></tr>
+<tr><td><code>localStorage kalvi.backup</code>, <code>kalvi.backupPhotos</code></td><td>Whether Google backup was turned on, and whether profile photos are included (off by default)</td></tr>
+<tr><td><code>IndexedDB kalvi-photos</code></td><td>Profile photos a grown-up adds; they stay on the device unless photo backup is switched on</td></tr>
+<tr><td>Service worker caches</td><td><code>kalvi-shell-v2-ios</code> for app files (network first), <code>kalvi-img-v1</code> for Wikimedia images (cache first)</td></tr>
+<tr><td>Firestore <code>users/{uid}/apps/kalvi</code></td><td>Optional: the whole store as one JSON string plus <code>updatedAt</code>; web only</td></tr>
+<tr><td>Memory only</td><td>The current round, the Grown-ups unlock time (10 minutes)</td></tr>
+</tbody></table></div>
+
+<h2 id="modules">Key modules</h2>
+<div class="table-scroll" style="overflow-x:auto"><table><thead><tr><th>File / module</th><th>Responsibility</th></tr></thead><tbody>
+<tr><td><code>js/app.js</code></td><td>Hash router (<code>#/</code>, <code>#/s/subject</code>, <code>#/t/subject/topic</code>, <code>#/round</code>, <code>#/progress</code>, <code>#/parent</code>, <code>#/profile</code>, plus module routes), header, Today, subject and topic pages, round mixing, Grown-ups gate, Android and iOS bar sync</td></tr>
+<tr><td><code>js/engine.js</code></td><td>Skill registry (<code>Engine.SK</code>), seeded RNG, adaptive item picking, round UI, three-step hint ladder, lesson card after every answer, summary</td></tr>
+<tr><td><code>js/store.js</code></td><td>The one localStorage document, profiles, levels, mastery, Leitner queue, streaks, export and merge</td></tr>
+<tr><td><code>js/age.js</code></td><td>Per-year table for ages 3 to 10 (choices, round length, auto-listen, break reminders) and the minimum age for each topic</td></tr>
+<tr><td><code>js/i18n.js</code></td><td>Every visible string as an <code>[English, Tamil]</code> pair; modules add their own with <code>I18N.add</code></td></tr>
+<tr><td><code>js/voice.js</code>, <code>js/clips.js</code></td><td>Listen button: plays a recorded clip if one exists for that exact line, otherwise device speech</td></tr>
+<tr><td><code>js/maths.js</code>, <code>english.js</code>, <code>science.js</code>, <code>gk.js</code>, <code>geo.js</code></td><td>Topics and skill generators for the four subjects (58 maths, 51 English, 59 science, 12 world skills)</td></tr>
+<tr><td>Game modules</td><td>Maths quiz, puzzles, coding, English quiz, stories, spelling bee, word puzzles, typing, science quiz, science puzzles, videos, lab, Earth and places, GK, daily GK, memory, drawing, music</td></tr>
+<tr><td><code>js/r3.js</code>, <code>vis.js</code>, <code>sims.js</code></td><td>A tiny orthographic 3D renderer that outputs SVG, maths visuals (ten frames, number lines, clocks, money), and 11 interactive science demos</td></tr>
+<tr><td><code>js/play.js</code></td><td>Sound palette, stars, stickers and the Mani narrator; all optional</td></tr>
+<tr><td><code>js/photo.js</code>, <code>photos.js</code>, <code>pics.js</code>, <code>photo-wire.js</code></td><td>Profile photos in IndexedDB, and the vetted photo sets with credits, attached to lesson cards</td></tr>
+<tr><td><code>js/backup.js</code></td><td>Optional Google backup with Firebase Auth and Firestore, loaded from the gstatic CDN only when used</td></tr>
+<tr><td><code>sw.js</code></td><td>Offline cache for the web app</td></tr>
+<tr><td><code>tools/</code></td><td>Node and Python helpers: voice recording, photo vetting and bundling, map building, string check, smoke tests, screenshots, contrast check</td></tr>
+</tbody></table></div>
+<p>The module contract is written down in <code>docs/MODULES.md</code>, so a new game only needs to register skills, optionally a route, and a <code>game</code> object that the subject page lists.</p>
+
+<h2 id="platforms">Platforms</h2>
+<h3>Web (PWA)</h3>
+<p>In any browser Kalvi keeps its Kolam look: Lato, hairline borders, a dark art board for visuals, and a side or bottom navigation. It installs as a PWA from <code>manifest.json</code>, and the service worker registers only over https.</p>
+<h3>Android</h3>
+<p>The Android app (<code>com.gopinath.kalvi</code>) is a <strong>bundled</strong> Capacitor 8 shell in <code>android-wrappers/kalvi</code>. <code>sync-web.sh</code> copies the web folder into <code>www/</code> (leaving out tools, docs, the service worker and prototypes), keeps only the 1,001 most-used voice clips, runs <code>cap sync</code> and builds the APK. Other clips stream from the live site when online. Inside the app the Kolam M3 kit adds <code>html.k-android</code> and the page follows Material Design 3: a top app bar with Back, a five-item navigation bar (Today, Maths, English, Science, World) and Tamil labels that fit. Google backup is turned off here and the card says it is web only.</p>
+<h3>iPhone</h3>
+<p>The iPhone app (<code>Kalvi-iOS</code>) is a SwiftUI shell with one WKWebView that loads <code>https://kalvi-learn.vercel.app/</code>. It adds <code>Kalvi-iOS</code> and <code>Kolam-iOS</code> to the user agent and injects <code>window.KolamShell</code>, so the Kolam iOS kit sets <code>html.k-ios</code> and the page follows Apple's Human Interface Guidelines: large titles, a five-tab bar, Back with a centred title. The shell also handles haptics sent from the page, opens outside links in Safari's viewer, turns JavaScript alerts into iOS alerts, and shows an offline screen with Try Again. It is set to the light appearance.</p>
+<p>Both kits are local copies inside <code>kolam/m3</code> and <code>kolam/ios</code>, so the bundled Android app works without reaching GitHub Pages. <code>?app=android</code>, <code>?app=ios</code> and <code>?app=web</code> force a look for testing.</p>
+
+<h2 id="sources">Data sources and APIs</h2>
+<div class="table-scroll" style="overflow-x:auto"><table><thead><tr><th>Source</th><th>Used for</th><th>Licence / key</th></tr></thead><tbody>
+<tr><td>Wikipedia and Wikimedia Commons</td><td>Vocabulary photos (86 in <code>PICS</code>), science, world and maths photos (110 in <code>PHOTOS</code>), bundled as 480 px WebP; a short list of real video clips streamed from Commons</td><td>CC or public domain, credit kept per file; no key</td></tr>
+<tr><td>datameet (Survey of India boundaries)</td><td>India states and Tamil Nadu districts in <code>data/geo/</code></td><td>CC BY 4.0</td></tr>
+<tr><td>Natural Earth, OpenStreetMap</td><td>World countries and rivers in <code>data/geo/</code></td><td>Public domain; ODbL</td></tr>
+<tr><td>Open-Meteo forecast API</td><td>Current weather in Chennai on the weather science page</td><td>Free, no key</td></tr>
+<tr><td>macOS voices Tara (en_IN) and Vani (ta_IN)</td><td>3,251 recorded clips in <code>audio/</code>, made by <code>tools/voice.mjs</code></td><td>Recorded locally</td></tr>
+<tr><td>Firebase <code>gopinath-apps</code></td><td>Optional Google sign-in and Firestore backup (config from Kolam Auth)</td><td>Public web config, no secrets in the repo</td></tr>
+<tr><td>Fluent Emoji 3D</td><td>Subject and topic icons in <code>img/icons/</code></td><td>MIT</td></tr>
+<tr><td>Lato, Noto Sans Tamil</td><td>Bundled fonts in <code>fonts/</code></td><td>SIL OFL</td></tr>
+</tbody></table></div>
+<p>The question banks are written by hand in the modules. The GK questions in <code>gk-data.js</code> each carry a source note and the month they were checked.</p>
+
+<h2 id="quality">Offline, performance, privacy and accessibility</h2>
+<p><strong>Offline.</strong> The web service worker caches app files as they are fetched (network first, cache fallback) and Wikimedia images on first view. The Android app is fully offline apart from voice clips outside the bundled set, which fall back to device speech.</p>
+<p><strong>Performance.</strong> There is no framework and no build. Pictures are drawn as SVG by <code>r3.js</code> and <code>vis.js</code> instead of loaded as images. Voice clips are AAC mono at 16 kbps and load one at a time. The Firebase SDK is imported only when a grown-up uses backup.</p>
+<p><strong>Privacy.</strong> No account is needed and children never see a sign-in. Profiles and photos stay on the device. The Grown-ups area is behind a simple sum and locks again after 10 minutes. Backup is opt-in, web only, and photos are excluded unless a grown-up turns them on.</p>
+<p><strong>Accessibility.</strong> The module contract asks for 48 px targets, keyboard and screen-reader support, <code>aria-live</code> feedback and <code>prefers-reduced-motion</code>. There is a skip link, every prompt has a Listen button, and Tamil text uses Noto Sans Tamil. <code>tools/check-i18n.mjs</code> checks that every string has both languages and <code>tools/contrast.mjs</code> checks colours.</p>
+
+<h2 id="deploy">Build and deploy</h2>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  DEV["Local folder<br>tools/serve.py 5330"] --> CHK["check-i18n, smoke and shots"]
+  CHK --> GH["GitHub tgopinath/kalvi<br>branch main"]
+  GH --> V["Vercel kalvi-learn<br>auto deploy"]
+  V --> WEB["kalvi-learn.vercel.app"]
+  WEB --> IOSAPP["iPhone shell loads it"]
+  DEV --> SYNC["android-wrappers/kalvi<br>sync-web.sh"]
+  SYNC --> GRADLE["cap sync + Gradle<br>assembleDebug"]
+  GRADLE --> APK["kalvi.apk"]
+  APK --> REL["GitHub Release v1.0.0"]
+</pre><figcaption>The website and iPhone app update on every push to main. The APK has to be rebuilt and uploaded by hand.</figcaption></figure>
+<p>There is nothing to compile for the web app. Content tools run on a developer machine and write their results into the repo: <code>voice.mjs</code> records new or changed lines with the macOS <code>say</code> command, <code>bundle-photos.mjs</code> turns vetted photos into WebP, and <code>build-geo.sh</code> runs mapshaper to make the TopoJSON maps. <code>vercel.json</code> only sets <code>Cache-Control: no-cache</code> on <code>sw.js</code>.</p>
+
+<h2 id="limits">Known limits and next steps</h2>
+<ul>
+<li>Google backup depends on <code>kalvi-learn.vercel.app</code> being in the Firebase authorized domains. Not verified from code whether that is done; the app shows a clear error if it is not.</li>
+<li>Backup is a whole-document copy with newest-profile-wins merging, so two devices changing the same child at once keep only the newer copy.</li>
+<li>The Android APK is a debug build and is updated by hand, so it can fall behind the website.</li>
+<li>Tamil device speech is not available on every device; recorded clips cover fixed lines, and generated lines without a clip are skipped with a notice in Tamil mode.</li>
+<li>A larger visual redesign is in progress on a separate branch (<code>ui-redo</code>); this document describes <code>main</code>.</li>
+</ul>
+
+<footer>Written from the source code on 17 November 2026. Source: <a href="https://github.com/tgopinath/kalvi">github.com/tgopinath/kalvi</a></footer>
+</main></body></html>

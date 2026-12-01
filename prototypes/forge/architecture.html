@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Forge architecture</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Rajdhani:wght@600;700&display=swap">
+<link rel="stylesheet" href="../_arch/arch.css">
+<script type="module" src="../_arch/arch.js"></script>
+</head>
+<body><main class="wrap">
+<div class="kicker">Architecture</div>
+<h1>Forge</h1>
+<p class="lead">Forge is a personal trainer for iPhone. You pick a goal, your level, your equipment and your training days, and Forge writes a weekly plan, shows each exercise as an animated figure, logs your sets with a rest timer, and charts your progress. The main idea is that everything runs on the phone: the plan comes from a small rule-based builder, the figures are drawn in code from joint angles, the data is one JSON file, and the coach uses Apple's on-device model when it can. A web prototype and an Android demo let people try the design without an iPhone.</p>
+<div class="glance">
+  <div><b>Platforms</b><span>iOS 18+ native app (SwiftUI, iPhone). Web prototype. Android demo (Capacitor).</span></div>
+  <div><b>Stack</b><span>Swift, SwiftUI, Observation, Swift Charts, UserNotifications, FoundationModels. Vanilla JS and canvas for the prototype.</span></div>
+  <div><b>Data</b><span>One JSON file in the app's Documents folder. The prototype uses localStorage. No server, no account.</span></div>
+  <div><b>Hosting</b><span>Prototype on Vercel. Android APK on GitHub Releases. The iOS app is built from Xcode.</span></div>
+</div>
+<nav class="toc" aria-label="On this page"><a href="#system">System</a><a href="#flow">User flow</a><a href="#data">Data flow</a><a href="#modules">Modules</a><a href="#platforms">Platforms</a><a href="#sources">Data sources</a><a href="#quality">Offline, privacy, accessibility</a><a href="#deploy">Build &amp; deploy</a><a href="#limits">Limits &amp; next</a></nav>
+
+<h2 id="system">System architecture</h2>
+<p>The real product is the native iOS app. All its views read and write one observable <code>Store</code>, which holds the whole app state as a single <code>AppData</code> value and saves it to disk. Plan building, the exercise library, the coach and reminders are plain Swift types with no network calls.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart LR
+  subgraph UI["SwiftUI views"]
+    Tabs["RootView<br>Today, Plan, Progress, Coach tabs"]
+    Goal["GoalView sheet"]
+    Work["WorkoutView<br>full-screen cover"]
+    Fig["ExerciseFigure<br>Canvas animation"]
+  end
+  subgraph State["State and storage"]
+    Store["Store<br>Observable, holds AppData"]
+    File[("forge-trainer.json<br>app Documents")]
+  end
+  subgraph Logic["Plain Swift logic"]
+    Builder["PlanBuilder"]
+    Lib["ExerciseLibrary<br>42 exercises"]
+    Coach["Coach"]
+    Rem["Reminders"]
+  end
+  subgraph Apple["Apple frameworks on device"]
+    FM["FoundationModels<br>iOS 26 and later"]
+    UN["UserNotifications"]
+    Charts["Swift Charts"]
+  end
+  Tabs --> Store
+  Goal --> Store
+  Work --> Store
+  Tabs --> Fig
+  Work --> Fig
+  Store --> Builder --> Lib
+  Store --> File
+  Tabs --> Coach --> FM
+  Store --> Rem --> UN
+  Work --> Rem
+  Tabs --> Charts
+</pre><figcaption>The native iOS app. Every arrow is an in-process call; nothing leaves the phone.</figcaption></figure>
+
+<p>The web prototype is a separate, single-file port of the same design, used for the portfolio. The Android demo wraps a copy of that prototype.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart LR
+  subgraph Web["Web prototype, prototype folder"]
+    Page["index.html<br>phone frame, side panel, app"]
+    Kit["Kolam tokens and<br>Kolam M3 kit"]
+    LS[("localStorage<br>forge-prototype-v1")]
+  end
+  subgraph Android["Android demo, android-app folder"]
+    Cap["Capacitor shell<br>BridgeActivity"]
+    WWW["www/index.html<br>bundled copy"]
+  end
+  subgraph Hosting["Hosting"]
+    Vercel["Vercel project forge-trainer<br>forge-trainer-seven.vercel.app"]
+    Rel["GitHub Releases<br>forge.apk"]
+  end
+  Page --> Kit
+  Page --> LS
+  Page --> Vercel
+  WWW --> Cap --> Rel
+</pre><figcaption>The demos. The Android app ships its web files inside the APK; it does not load the live site.</figcaption></figure>
+
+<h2 id="flow">Main user flow</h2>
+<p>On first launch the app shows a sample trainee called Alex, with a banner. Anything that would write real data, such as starting a workout or logging weight, sends the user to the goal sheet first. Saving the goal replaces the sample with the user's own data and a fresh plan.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  S(["Open app"]) --> E{"Saved data on disk?"}
+  E -- No --> Ex["Show sample data<br>with example banner"]
+  E -- Yes --> T["Today tab"]
+  Ex --> G["Goal sheet<br>goal, level, equipment, days, weights"]
+  G --> B["PlanBuilder writes the week"]
+  B --> T
+  T --> D{"Training day?"}
+  D -- "Rest day" --> R["Rest card<br>or switch in a workout"]
+  D -- Yes --> H["Workout card<br>with exercise figures"]
+  R --> H
+  H --> W["Start workout<br>full-screen logger"]
+  W --> L["Enter weight and reps,<br>tick a set"]
+  L --> RT["Rest timer runs"]
+  RT --> L
+  L --> F["Finish"]
+  F --> P["Session saved<br>Progress charts update"]
+</pre></figure>
+
+<h3>How the plan is generated</h3>
+<p><code>PlanBuilder.build</code> is a deterministic rule set. The number of training days picks a split, each split day is a list of movement patterns, and each pattern becomes one exercise chosen from the library for the user's equipment. The goal sets the sets, reps and rest; the level adds or removes a set.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart TD
+  P["Profile<br>goal, level, equipment, days"] --> N{"How many days?"}
+  N -- "1 to 3" --> FB["Full Body A, B, C"]
+  N -- "4" --> UL["Upper A, Lower A,<br>Upper B, Lower B"]
+  N -- "5 to 7" --> PPL["Push, Pull, Legs<br>plus upper, lower or full days"]
+  FB --> Pat["Each day is a list of patterns<br>squat, hinge, push, row, press..."]
+  UL --> Pat
+  PPL --> Pat
+  Pat --> Pick["ExerciseLibrary.pick<br>first exercise the equipment allows"]
+  Pick --> Dose["Goal sets sets, reps, rest<br>level adds or removes one set<br>4th and later exercises get one less"]
+  Dose --> Fin{"Goal is fat loss<br>or endurance?"}
+  Fin -- Yes --> Add["Add a conditioning finisher"]
+  Fin -- No --> Sch["Map weekdays to plan days"]
+  Add --> Sch
+</pre><figcaption>Core work is timed, 30 or 40 seconds; carries are 4 reps. Equipment falls back: full gym can use dumbbell or bodyweight moves, dumbbells can use bodyweight.</figcaption></figure>
+<table><thead><tr><th>Goal</th><th>Sets</th><th>Reps</th><th>Rest</th></tr></thead><tbody>
+<tr><td>Build muscle</td><td>4</td><td>8-12</td><td>90 s</td></tr>
+<tr><td>Get stronger</td><td>5</td><td>5</td><td>180 s</td></tr>
+<tr><td>Lose fat</td><td>3</td><td>12-15</td><td>45 s, plus finisher</td></tr>
+<tr><td>Endurance</td><td>3</td><td>15-20</td><td>30 s, plus finisher</td></tr>
+<tr><td>Stay fit</td><td>3</td><td>10</td><td>60 s</td></tr>
+</tbody></table>
+<p>Changing goal, level, equipment or days in the goal sheet rebuilds the plan and drops any workout in progress. Changing only weights, name or reminders keeps the plan. Users can also swap an exercise, or change its sets and reps, from the Plan tab.</p>
+
+<h2 id="data">Data flow and state</h2>
+<p>The key path is logging a set. Ticking a set changes <code>store.data</code>, which schedules a save, and starts the rest timer, which also schedules a local notification in case the app goes to the background.</p>
+<figure class="diagram"><pre class="mermaid">
+sequenceDiagram
+  actor U as User
+  participant W as WorkoutView
+  participant S as Store
+  participant T as RestTimer
+  participant N as UserNotifications
+  participant F as JSON file
+  U->>W: Tick set done
+  W->>W: Fill empty reps with target, copy weight to next set
+  W->>S: Update data.active sets
+  S->>S: didSet starts a 400 ms debounced save
+  W->>T: start with the exercise rest
+  T->>N: Replace pending rest-end notification
+  S->>F: Encode AppData, atomic write
+  T-->>W: Time up, haptic and VoiceOver announcement
+  U->>W: Finish
+  W->>S: finishWorkout
+  S->>S: Build Session, update lastLifts
+  S->>F: Save
+</pre><figcaption>The file is also saved immediately when the app leaves the foreground.</figcaption></figure>
+
+<h3>Workout session and rest timer</h3>
+<p>A workout in progress is stored in <code>data.active</code>, so it survives the app being closed. The full-screen logger is shown whenever that value is set.</p>
+<figure class="diagram"><pre class="mermaid">
+stateDiagram-v2
+  [*] --> NoWorkout
+  NoWorkout --> Active: Start workout
+  Active --> Active: Tick, edit or add sets
+  Active --> Active: Finish with no sets ticked
+  Active --> Saved: Finish with at least one set
+  Active --> NoWorkout: Discard, confirmed
+  Active --> NoWorkout: Plan rebuilt by goal change
+  Saved --> NoWorkout
+</pre><figcaption>Workout session states. Finishing with nothing ticked shows a toast and keeps the workout open.</figcaption></figure>
+<figure class="diagram"><pre class="mermaid">
+stateDiagram-v2
+  [*] --> Idle
+  Idle --> Counting: Set ticked, start rest
+  Counting --> Counting: Plus 15 s
+  Counting --> Idle: Skip
+  Counting --> Over: Time up
+  Over --> Idle: After 5 s or Close
+  Over --> Counting: Next set ticked
+</pre><figcaption>Rest timer states in <code>RestTimer</code>. The bar turns amber in the last 10 seconds. "Over" shows "GO!" and fires a warning haptic.</figcaption></figure>
+<p>The timer stores an end date, not a countdown, so the bar stays correct after the app is suspended. While the app is open the rest notification is suppressed by <code>NotificationDelegate</code>, because the in-app bar covers it.</p>
+
+<h3>Progressive overload</h3>
+<p>When a workout starts, each set's weight is pre-filled. If the last time the user hit every set at the top of the rep range, Forge adds 2.5 kg for upper-body moves or 5 kg for lower-body moves (doubled in pounds) and rounds to 1.25 kg or 5 lb. Otherwise it repeats the last weight. Conditioning work has no weight.</p>
+
+<h3>Where state lives</h3>
+<table><thead><tr><th>State</th><th>Where</th><th>Notes</th></tr></thead><tbody>
+<tr><td>Profile, plan, sessions, weights, habits, chat, active workout</td><td><code>AppData</code> in <code>forge-trainer.json</code></td><td>Documents folder, ISO 8601 dates, complete file protection. Not SwiftData, Core Data or UserDefaults.</td></tr>
+<tr><td>Best weight per exercise</td><td><code>lastLifts</code> in the same file</td><td>Drives the suggested weight.</td></tr>
+<tr><td>Swapped workout for today</td><td><code>Store.swappedDay</code></td><td>Memory only; resets on relaunch.</td></tr>
+<tr><td>Rest timer</td><td><code>RestTimer</code> in <code>WorkoutView</code></td><td>Memory only, plus one pending notification.</td></tr>
+<tr><td>Prototype state</td><td>localStorage <code>forge-prototype-v1</code></td><td>Theme choice in <code>forge-proto-theme</code>.</td></tr>
+</tbody></table>
+<p>On every save the store trims old data: it keeps the last 500 sessions, the last 40 chat messages, and 120 days of habit check-ins.</p>
+
+<h3>How the exercise figures move</h3>
+<p>There are no images or videos. Each movement pattern has two key poses written as joint angles for the torso, thigh, shin, upper arm and forearm. Limb lengths are fixed, so a pose is solved into joint points from the ankle up when the figure stands, or from the hip out when it lies or hangs. A prop such as a plate, dumbbell, bench or cable is drawn from the solved hand and hip positions.</p>
+<figure class="diagram"><pre class="mermaid">
+flowchart LR
+  M["Motion.for pattern and exercise<br>pose A, pose B, period, prop"] --> TL["TimelineView animation<br>t from a cosine wave"]
+  TL --> LP["Pose.lerp A to B by t"]
+  LP --> SV["Pose.solve<br>angles to joint points"]
+  SV --> CV["Canvas draws floor, prop,<br>limbs and head"]
+  RM{"Reduce Motion on<br>or tile is still?"} -- Yes --> TH["Draw one still frame<br>at the thumb moment"]
+  M --> RM
+</pre><figcaption>The frame box is the union of both poses, so the figure never drifts. The prototype ports the same maths to a canvas and requestAnimationFrame.</figcaption></figure>
+
+<h2 id="modules">Key modules</h2>
+<table><thead><tr><th>File</th><th>Responsibility</th></tr></thead><tbody>
+<tr><td><code>ForgeApp.swift</code></td><td>App entry, tab view, goal sheet, workout cover, toasts, save on background. <code>-figureGallery</code> shows every figure.</td></tr>
+<tr><td><code>Models.swift</code></td><td>Codable types: goal rules, profile, plan, sessions, active workout, chat, <code>AppData</code>.</td></tr>
+<tr><td><code>Store.swift</code></td><td>The observable store: load, debounced save, trimming, goal updates, today, streaks, charts data, suggested weight, start and finish workout, sample data.</td></tr>
+<tr><td><code>Library.swift</code></td><td>12 movement patterns, 42 exercises with form cues, and <code>PlanBuilder</code>.</td></tr>
+<tr><td><code>ExerciseFigure.swift</code></td><td>Pose model, props, motion library and the animated Canvas figure.</td></tr>
+<tr><td><code>WorkoutView.swift</code></td><td>Set logger, <code>RestTimer</code>, rest bar, haptics, finish and discard.</td></tr>
+<tr><td><code>TodayView.swift</code></td><td>Today screen: week circles, workout, done or rest card, rings, habits, exercise detail sheet.</td></tr>
+<tr><td><code>PlanView.swift</code></td><td>The week, muscle balance, day cards, exercise edit sheet, rebuild plan.</td></tr>
+<tr><td><code>ProgressTab.swift</code></td><td>Swift Charts for sets by muscle and weight, 16-week heatmap, best lifts, recent sessions, weight entry.</td></tr>
+<tr><td><code>GoalView.swift</code></td><td>Goal form; starts fresh from the sample or updates the goal.</td></tr>
+<tr><td><code>Coach.swift</code>, <code>CoachView.swift</code></td><td>Coach prompt built from the user's data, streamed on-device answers, built-in tips fallback, chat UI.</td></tr>
+<tr><td><code>Reminders.swift</code></td><td>Weekly training reminders and the rest-end notification.</td></tr>
+<tr><td><code>Theme.swift</code></td><td>Colours with Increase Contrast, Dynamic Type mapping, muscle groups, shared components.</td></tr>
+<tr><td><code>ForgeUITests.swift</code></td><td><code>testEveryScreen</code> taps through the app; <code>testPortfolioShots</code> takes the portfolio screenshots.</td></tr>
+<tr><td><code>prototype/index.html</code></td><td>The whole web prototype in one file, including the canvas figures.</td></tr>
+</tbody></table>
+
+<h2 id="platforms">Platforms</h2>
+<p><b>iOS (native).</b> SwiftUI app for iPhone, iOS 18 or later, bundle <code>com.gopinath.ForgeTrainer</code>. It uses stock Apple components such as <code>TabView</code>, <code>NavigationStack</code>, <code>Form</code>, menus and confirmation dialogs, following an Apple HIG audit recorded in <code>AUDIT-HIG.md</code>. It does not use a web view or the Kolam iOS kit.</p>
+<p><b>Web prototype.</b> A vanilla JavaScript port of the iOS design inside an iPhone-style frame, with a side panel of guided steps, the full exercise library, a theme switch and a Reset button. It uses Kolam tokens. The coach gives the built-in tips only, with a typed-out effect. The rest timer beeps with Web Audio instead of a notification.</p>
+<p><b>Android demo.</b> A Capacitor 8 shell, app id <code>com.gopinath.forgetrainer</code>, min SDK 24, target SDK 36. It is bundled: <code>android-app/www/index.html</code> is a copy of the prototype plus a small script that removes the iPhone frame and fits the app screen to the phone. Inside the shell the Kolam M3 kit adds <code>html.k-android</code> and the page switches to Material Design 3, with a navigation bar, M3 shapes and ripples, and a hardware Back handler that closes sheets, keeps a running workout open, returns to Today, then exits.</p>
+
+<h2 id="sources">Data sources and APIs</h2>
+<table><thead><tr><th>Source</th><th>Used for</th><th>Licence / key</th></tr></thead><tbody>
+<tr><td>Built-in exercise library</td><td>Exercises, form cues, plan templates</td><td>Written in the code; no key</td></tr>
+<tr><td>Apple FoundationModels</td><td>Coach answers on iOS 26 with Apple Intelligence</td><td>On-device system model; no key</td></tr>
+<tr><td>UserNotifications</td><td>Training reminders, rest-end alert</td><td>Asks permission when a workout first starts</td></tr>
+<tr><td>Swift Charts</td><td>Progress charts</td><td>Apple framework</td></tr>
+<tr><td>Google Fonts</td><td>Lato in the prototype</td><td>Open font licence</td></tr>
+<tr><td>Kolam tokens and Kolam M3 kit</td><td>Prototype styling and Android mode</td><td>Copied into <code>kolam/</code> and <code>m3/</code></td></tr>
+</tbody></table>
+<p>There is no backend and no third-party API. Git history shows a Google sign-in was added and then removed, so the current code has no account features.</p>
+
+<h2 id="quality">Offline, performance, privacy and accessibility</h2>
+<p><b>Offline.</b> The iOS app works fully offline. The coach falls back to built-in tips when the on-device model is missing, off or still downloading, and the coach screen says why. The Android demo ships its files, but it loads Lato from Google Fonts, so text falls back to a system font offline. The web prototype has no service worker.</p>
+<p><b>Performance.</b> Saves are debounced by 400 ms and old data is trimmed. Figures animate only where they help: the exercise detail, the workout logger until an exercise is complete, and the library. Tiles elsewhere are still frames.</p>
+<p><b>Privacy.</b> Training data stays on the phone in one protected file. The coach prompt is built from that data and sent only to Apple's on-device model.</p>
+<p><b>Accessibility.</b> Text follows Dynamic Type, colours respond to Increase Contrast, figures stop with Reduce Motion, set fields have VoiceOver labels, toasts and the end of a rest are announced, and touch targets are 44 pt or larger. The prototype honours <code>prefers-reduced-motion</code>.</p>
+
+<h2 id="deploy">Build and deploy</h2>
+<figure class="diagram"><pre class="mermaid">
+flowchart LR
+  Dev["Local repo<br>ForgeTrainer"] --> GH["GitHub<br>tgopinath/ForgeTrainer"]
+  Dev --> X["Xcode build<br>iOS app"]
+  X --> UT["UI tests<br>screens and portfolio shots"]
+  Dev --> Pr["prototype folder"]
+  Pr --> V["Vercel project<br>forge-trainer"]
+  V --> Live["forge-trainer-seven.vercel.app"]
+  Pr -- "copy plus app-mode script" --> AW["android-app/www"]
+  AW --> CS["Capacitor sync<br>Gradle build"]
+  CS --> APK["forge.apk on<br>GitHub Releases"]
+</pre><figcaption>Three separate outputs from one repo.</figcaption></figure>
+<table><thead><tr><th>Output</th><th>How</th></tr></thead><tbody>
+<tr><td>iOS app</td><td>Open <code>ForgeTrainer.xcodeproj</code> and run the <code>ForgeTrainer</code> scheme. Not on the App Store.</td></tr>
+<tr><td>Web prototype</td><td>The Vercel link file is in <code>prototype/.vercel/</code> and there is no <code>vercel.json</code>, so Vercel serves the <code>prototype</code> folder as a static site: <code>index.html</code>, <code>screens.html</code>, <code>case-study.html</code> and <code>shots/</code>.</td></tr>
+<tr><td>Android APK</td><td>Release <code>v1.0.0</code> holds <code>forge.apk</code>, last uploaded on 17 November 2026. The build script is not in the repo.</td></tr>
+</tbody></table>
+
+<h2 id="limits">Known limits and next steps</h2>
+<ul>
+<li>Data lives on one iPhone only. There is no export, backup or sync.</li>
+<li>The plan builder is rule-based. It does not adapt sets or exercises to logged results; only the suggested weight changes.</li>
+<li>Full coach answers need iOS 26 with Apple Intelligence. Older phones get four built-in tip topics.</li>
+<li>The web prototype and the Android demo are hand-ported copies of the Swift app. They must be updated by hand when the app changes.</li>
+<li>The APK build script is not committed, and I could not confirm from the repo whether Vercel deploys from Git or from the CLI.</li>
+<li>Open HIG items: Plan day cards are custom cards without swipe actions, and the Today hero cards get very tall at the largest text sizes.</li>
+</ul>
+
+<footer>Written from the source code on 17 November 2026. Source: github.com/tgopinath/ForgeTrainer</footer>
+</main></body></html>
