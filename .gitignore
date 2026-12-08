@@ -2,3 +2,5 @@
 tools/sync.log
 tools/.sync-state.json
 tools/.sync.lock
+.vercel
+.env*
